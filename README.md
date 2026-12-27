@@ -2,15 +2,16 @@
 
 SandBox is a free, open-source video editor that runs in your browser, made for YouTube Poops, YTPMVs, logo edits and pretty much any other kind of creative editing. If you know VEGAS Pro, a lot of it will feel familiar on purpose (tracks and events, Pan/Crop, FX chains, compositing, keyframes), and it can open your old `.veg` projects too. There is nothing to install and no account, and your media is **never uploaded**: SandBox reads your files where they are and renders on your own computer.
 
-**Status: public alpha, 0.3.4.** It works well on real projects, but it is still changing, so save your projects to files and keep your original media. The hosted editor is at **https://sandbox-editor.pages.dev/**, and you can also run it yourself (below).
+**Status: public alpha, 0.4.0.** It works well on real projects, but it is still changing, so save your projects to files and keep your original media. The hosted editor is at **https://sandbox-editor.pages.dev/**, and you can also run it yourself (below).
 
 Join Our Official Discord Server for more info: https://discord.gg/SsmKWc9YEn
 
 ## What it can do
 
 - **Edit on a multitrack timeline:** events, takes, subclips, groups, event switches (mute, lock, loop, normalize…), fades and crossfades, snapping, markers, regions, Auto Ripple, Paste Repeat, and undo for every change.
-- **Open VEGAS Pro projects** (`.veg`) as SandBox projects. The `.veg` is only read, never changed, and a compatibility report tells you what came across and what did not.
-- **Effects everywhere:** 74 Video FX, 49 Audio FX, 25 transitions, 8 media generators and 3 custom compositors, with presets and keyframes for every setting; Pan/Crop with masks, Track Motion, 15 compositing modes and parent tracks.
+- **Open VEGAS Pro projects** (`.veg`) as SandBox projects. The `.veg` is only read, never changed, and a compatibility report and the Plugin Manager tell you what came across and what did not.
+- **Effects everywhere:** 83 Video FX, 52 Audio FX, 25 transitions, 8 media generators and 3 custom compositors, with presets and keyframes for every setting; Pan/Crop with masks, Track Motion in 2D and in 3D space, 16 compositing modes and parent tracks.
+- **Media browsers do not decode:** ProRes, QuickTime Animation and PNG movies, with their transparency.
 - **Real audio work:** pitch, five ways to stretch a sound, playback rate and reverse, event, track and master effects, envelopes and a master bus with meters.
 - **Render** to MP4 (H.264 with AAC sound, or Opus where the browser has no AAC encoder), WAV (16, 24 or 32-bit float) and FLAC, at your own sizes and rates.
 - **Make it yours:** a dark or light theme or any background and accent color you like, touch-sized controls, window layouts, saved render setups and presets, and a backup file to take your settings to another browser.

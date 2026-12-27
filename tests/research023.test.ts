@@ -23,10 +23,12 @@ test('VegTips names: legacy VEGAS and NewBlue classes are named from the list; a
     assert.equal(id.name, name);
     // 0.2.4: classes VEGAS Pro 18 lists under their own GUID (the owner's inventory) are 'host'.
     assert.ok(id.source === 'list' || id.source === 'host', name);
-    // 0.2.5: Threshold and Wave are mapped by their record layouts, which the identity states; nothing is mapped by its name.
-    if (id.sandbox) assert.ok(id.evidence && !/NewBlue|Displacement/.test(name), `${name} must not be mapped from a name alone`);
-    else assert.match(name, /NewBlue|Displacement/);
+    // 0.2.5: Threshold and Wave, and since 0.4.0 NewBlue's, are mapped by their record layouts, which the identity states; nothing is mapped by its name.
+    if (id.sandbox) assert.ok(id.evidence && id.evidence.length > 20 && !/Displacement/.test(name), `${name} must not be mapped from a name alone`);
+    else assert.match(name, /Displacement/);
   }
+  // Classes known by name only stay unmapped.
+  for (const guid of ['CED66F98-947B-4616-95BF-1EF3D4A6A906', '929DBBC0-641E-4887-BB4E-1A0CC2697101']) assert.equal(videoFxIdentity('legacy', guid).sandbox, undefined);
 });
 
 test('identities the list does not establish stay as they were', () => {

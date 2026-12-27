@@ -18,8 +18,10 @@
  */
 
 import { CURVE_TABLE, convolutionWeights, curveTables, gaussianSigmas, linearBlurLine, mirrorNormal, spherizeRadii, type Effect } from '../core/effects.ts';
-import { COMPOSITE_INDEX, type CompositeMode } from '../core/compositing.ts';
+import { COMPOSITE_INDEX, inSpace, type CompositeMode } from '../core/compositing.ts';
 import { endsMapping, type Placement } from '../core/pancrop.ts';
+import { IDENTITY34, IDENTITY_SPACE, mul34, nearerRow, orderPlanes, seenPlane, spaceMatrix, type Mat34, type SpaceBox } from '../core/space.ts';
+import { MAX_MEETING, MAX_RANKED, spaceShader } from './space.ts';
 import { RUN, isKind027, plan027, type Kind027 } from '../core/transitions027.ts';
 import { TRANSITION_027 } from './transitions027.ts';
 import type { TransitionStep } from '../core/timeline.ts';
@@ -40,7 +42,9 @@ import type { Params } from '../core/params.ts';
 import { maskCoverage, maskSignature, type MaskState } from '../core/mask.ts';
 import { affinePlacement, boxMatrix, compose, haloBlur, haloGain, haloMatrix, haloShows, isIdentityBox, type HaloDrawn, type MotionAt } from '../core/motion.ts';
 
-export type Upload = TexImageSource | VideoFrame;
+/** Pixels as they are (0.4.0): RGBA, 8 bits a channel, for pictures whose colors must not pass through a browser's own premultiplying. */
+export interface RawPixels { pixels: Uint8Array; width: number; height: number }
+export type Upload = TexImageSource | VideoFrame | RawPixels;
 
 /** A built-in generator drawn by the GPU (not text): `generators.ts` parameters as uniforms. */
 export interface Generated {
@@ -66,6 +70,8 @@ export interface LayerInput {
   /** Instead of `source`: a generator the GPU draws at the frame's size. */
   generate?: Generated;
   srcSize: [number, number];
+  /** How the pixels' alpha is read, when not as straight (0.4.0): colors already multiplied by it, or no transparency. */
+  matte?: 'premultiplied' | 'ignore';
   orientation: 0 | 90 | 180 | 270;
   /** Placed as VEGAS places pictures (0.2.7, `ProjectSettings.placement`): scaled end to end, effects on the box's part of the frame. */
   vegas?: boolean;
@@ -112,6 +118,9 @@ export interface TrackInput {
   children?: TrackInput[];
   /** Track Motion at the frame's time (0.2.2): moves the track's picture (after Track FX) before it composites; absent when neutral. */
   motion?: MotionAt;
+  /** 3D Source Alpha (0.4.0): the box in space of the track's picture (its `mode` is then 3D), or of a parent's group (its `parentMode`). */
+  space?: SpaceBox;
+  parentSpace?: SpaceBox;
   /** Parent Motion at the frame's time (0.2.2): moves a parent's finished group before it composites; absent when neutral. */
   parentMotion?: MotionAt;
 }
@@ -255,6 +264,18 @@ export function boxArea(clip: Placement['clip'], frame: [number, number], scale:
   const area: [number, number, number, number] = [at(clip[0], frame[0]), at(clip[1], frame[1]), at(clip[2], frame[0]), at(clip[3], frame[1])];
   if (area[2] <= area[0] || area[3] <= area[1]) return null;
   return area[0] === 0 && area[1] === 0 && area[2] === Math.round(frame[0] * scale) && area[3] === Math.round(frame[1] * scale) ? null : area;
+}
+
+/** A picture in space, made when it is drawn. */
+interface ScenePlane { picture: () => Target | null; m: Mat34; alpha: number }
+
+/** Whether a track, or a parent with its group, takes part in the space it shares with the 3D tracks next to it. */
+const sharesSpace = (t: TrackInput): boolean => (t.children?.length ? inSpace(t.parentMode) : inSpace(t.mode) && !t.compositor);
+/** Whether a parent's group can be taken apart: everything in it lies in space, or is a 2D picture simply put over what is below. */
+function groupInSpace(t: TrackInput): boolean {
+  const simple = (m: CompositeMode | undefined) => !m || m === 'source-alpha' || inSpace(m);
+  const quiet = (x: TrackInput) => !x.compositor && !x.after?.some((e) => !e.bypass);
+  return quiet(t) && (!t.layers.length || simple(t.mode)) && t.children!.every((c) => quiet(c) && simple(c.children?.length ? c.parentMode : c.mode));
 }
 
 /** A placement seen from the frame point (x, y): that point becomes its origin. */
@@ -557,9 +578,16 @@ export class Compositor {
     t.lastUsed = this.frameCounter;
     this.evictTextures();
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !layer.matte);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
+    // A texture without alpha is read as opaque.
+    const format = layer.matte === 'ignore' ? gl.RGB : gl.RGBA;
+    if ('pixels' in src) {
+      // (A texture without alpha takes three bytes a pixel; the fourth is made full instead.)
+      if (layer.matte === 'ignore') for (let i = 3; i < src.pixels.length; i += 4) src.pixels[i] = 255;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, src.width, src.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, src.pixels);
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, format, format, gl.UNSIGNED_BYTE, src as TexImageSource);
+    if (layer.matte) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     this.setSampling(gl.LINEAR);
     if (this.mipmaps) {
       // Best quality: a picture shown smaller than its pixels is filtered over them, not point-sampled between.
@@ -747,7 +775,20 @@ export class Compositor {
    * the result (a mode other than Source Alpha writes a new one).
    */
   private drawTracks(tracks: readonly TrackInput[], acc: Target, frame: [number, number], scale: number): Target {
-    for (const track of tracks) {
+    for (let i = 0; i < tracks.length; i++) {
+      const track = tracks[i];
+      if (sharesSpace(track)) {
+        // 3D tracks next to one another are one scene, up to effects on what is below them.
+        const scene: ScenePlane[] = [];
+        for (;; i++) {
+          this.collectPlanes(tracks[i], IDENTITY34, frame, scale, scene);
+          if ((!tracks[i].children?.length && tracks[i].after?.some((e) => !e.bypass)) || !tracks[i + 1] || !sharesSpace(tracks[i + 1])) break;
+        }
+        this.drawScene(scene, acc, frame, scale);
+        const over = tracks[i].children?.length ? [] : (tracks[i].after ?? []).filter((e) => !e.bypass);
+        if (over.length) acc = this.applyEffects(acc, over, frame, scale);
+        continue;
+      }
       const mode = track.mode ?? 'source-alpha';
       const fx = (track.effects ?? []).filter((e) => !e.bypass);
       const after = (track.after ?? []).filter((e) => !e.bypass);
@@ -756,8 +797,11 @@ export class Compositor {
         // then the group (moved by Parent Motion) onto what is below by the parent composite mode.
         let group = this.acquire();
         this.clear(group, 0);
-        group = this.drawTracks(track.children, group, frame, scale);
-        if (track.layers.length) {
+        // A parent whose own picture lies in space meets the children that do: it is drawn as the last of them.
+        const { children, parentMode: _m, parentMotion: _p, after: _a, ...own } = track;
+        const among = !!track.space && track.layers.length > 0;
+        group = this.drawTracks(among ? [...children!, own] : children!, group, frame, scale);
+        if (track.layers.length && !among) {
           let pic = this.trackPicture(track, frame, scale, null)!;
           if (fx.length) pic = this.applyEffects(pic, fx, frame, scale);
           const below = group;
@@ -795,6 +839,92 @@ export class Compositor {
       if (after.length) acc = this.applyEffects(acc, after, frame, scale);
     }
     return acc;
+  }
+
+  /**
+   * The planes of a track in space, or of a parent's whole group, moved by `m`. A group whose tracks can all
+   * lie in space gives them one by one, so that they meet what is outside the group too, its 2D tracks at
+   * depth 0; one with a mode or an effect that needs the finished picture below it is one plane.
+   */
+  private collectPlanes(track: TrackInput, m: Mat34, frame: [number, number], scale: number, out: ScenePlane[]): void {
+    const own = (): Target | null => {
+      let pic = this.trackPicture(track, frame, scale, null)!;
+      const fx = (track.effects ?? []).filter((e) => !e.bypass);
+      if (fx.length) pic = this.applyEffects(pic, fx, frame, scale);
+      return track.motion ? this.applyMotion(pic, track.motion, frame, scale) : pic;
+    };
+    const placed = track.space ? mul34(m, spaceMatrix(track.space, frame)) : m;
+    if (!track.children?.length) { if (track.layers.length) out.push({ picture: own, m: placed, alpha: track.opacity }); return; }
+    const group = mul34(m, spaceMatrix(track.parentSpace ?? IDENTITY_SPACE, frame));
+    const flat = (nodes: readonly TrackInput[], alone?: TrackInput) => () => {
+      const g = this.acquire();
+      gl.viewport(0, 0, this.targetSize[0], this.targetSize[1]);
+      this.clear(g, 0);
+      return this.drawTracks(alone ? [alone] : nodes, g, frame, scale);
+    };
+    const gl = this.gl;
+    if (!groupInSpace(track)) {
+      // The group as a 2D parent would finish it, put in space as one picture.
+      const { parentSpace: _p, parentMode: _m, ...rest } = track;
+      out.push({ picture: flat([rest]), m: group, alpha: 1 });
+      return;
+    }
+    for (const c of track.children) {
+      if (sharesSpace(c)) this.collectPlanes(c, group, frame, scale, out);
+      else if (c.layers.length || c.children?.length) out.push({ picture: flat([], c), m: group, alpha: 1 });
+    }
+    if (track.layers.length) out.push({ picture: own, m: track.space ? mul34(group, spaceMatrix(track.space, frame)) : group, alpha: track.opacity });
+  }
+
+  /** Draws planes (bottom track first) over `acc`, from the back, those that cross each other pixel by pixel. */
+  private drawScene(given: readonly ScenePlane[], acc: Target, frame: [number, number], scale: number): void {
+    const gl = this.gl;
+    const visible = given.flatMap((p) => { const s = p.alpha > 0 ? seenPlane(p.m, frame) : null; return s ? [{ ...p, s }] : []; });
+    const { seen, groups } = orderPlanes(visible.map((p) => p.s), frame);
+    const draw = (n: number, at: readonly number[], pics: readonly Target[], also?: (u: Program['u']) => void) => {
+      const p = this.programs.use(`space ${n}`, { fs: spaceShader(n), vs: VERTEX, uniforms: [...at.map((_, k) => `u_tex${k}`), 'u_u', 'u_v', 'u_q', 'u_alpha', 'u_frame', 'u_scale', ...(n ? [] : ['u_rows', 'u_count', 'u_rank'])] });
+      gl.viewport(0, 0, this.targetSize[0], this.targetSize[1]);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, acc.fb);
+      gl.useProgram(p.prog);
+      pics.forEach((t, k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.uniform1i(p.u[`u_tex${k}`], k); });
+      const row = (r: number) => at.flatMap((i) => seen[i].slice(r, r + 3));
+      gl.uniform3fv(p.u.u_u, row(0));
+      gl.uniform3fv(p.u.u_v, row(3));
+      gl.uniform3fv(p.u.u_q, row(6));
+      gl.uniform1fv(p.u.u_alpha, at.map((i) => visible[i].alpha));
+      gl.uniform2f(p.u.u_frame, frame[0], frame[1]);
+      gl.uniform1f(p.u.u_scale, scale);
+      also?.(p.u);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+      for (let k = pics.length - 1; k >= 0; k--) { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, null); }
+    };
+    const picture = (i: number): Target | null => visible[i].picture();
+    // Several pictures at once: each in a target of its own (a track's is only good until the next is drawn).
+    const kept = (i: number): Target => {
+      const pic = picture(i)!;
+      if (this.inUse.has(pic)) return pic;
+      const own = this.acquire();
+      gl.viewport(0, 0, this.targetSize[0], this.targetSize[1]);
+      this.drawCopyOpaque(own, pic);
+      return own;
+    };
+    this.attempt('space', () => {
+      for (const g of groups) {
+        if (g.length === 1) { const pic = picture(g[0])!; draw(1, g, [pic]); this.releaseTarget(pic); continue; }
+        const most = Math.min(MAX_MEETING, (gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) as number) || 16);
+        if (g.length > MAX_RANKED) throw new Error(`${g.length} 3D tracks cut through one another here; SandBox draws up to ${MAX_RANKED}.`);
+        const pics = g.map(kept);
+        if (g.length <= most) draw(g.length, g, pics);
+        else for (let rank = 0; rank < g.length; rank++) g.forEach((i, k) => {
+          const rows = g.flatMap((j) => (j === i ? [] : nearerRow(seen, i, j, frame)));
+          draw(0, [i], [pics[k]], (u) => { gl.uniform3fv(u.u_rows, rows); gl.uniform1i(u.u_count, g.length - 1); gl.uniform1i(u.u_rank, rank); });
+        });
+        for (const t of pics) this.releaseTarget(t);
+      }
+    }, () => {});
   }
 
   /**
@@ -1130,7 +1260,7 @@ export class Compositor {
   private composite(under: Target, top: Target, mode: CompositeMode, level: number): Target {
     const gl = this.gl;
     gl.viewport(0, 0, this.targetSize[0], this.targetSize[1]);
-    if (mode === 'source-alpha') {
+    if (mode === 'source-alpha' || mode === 'source-alpha-3d') {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       this.drawCopy(under, top, level);

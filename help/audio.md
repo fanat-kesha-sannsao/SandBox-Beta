@@ -28,11 +28,17 @@ When an event is stretched or its pitch is changed, SandBox has to rebuild the s
 
 Event Properties also has **Stretched length**, if you know how long the event should be rather than how fast, and says how much of the source it plays.
 
-These are SandBox's own methods. They are not élastique, which is what VEGAS uses and which is a commercial library, so a stretched event will not sound exactly as it did in VEGAS. When a project comes from VEGAS, Event Properties shows what the event had there as **Imported method** and what SandBox uses now.
+These are SandBox's own methods. They are not élastique, which is what VEGAS uses and which is a commercial library, so a stretched event will not sound exactly as it did in VEGAS. When a project comes from VEGAS, each event now gets the method that is closest to the one it had there, not only its pitch: élastique Efficient becomes Smooth, élastique Pro becomes Deep, the two Soloist modes (made for one voice at a time) become Quick, Classic becomes Pieces with the same slice length, and None stays None. Projects from VEGAS 8 and older write other numbers that nobody has explained yet, so their events play with Smooth, as before. Event Properties shows what the event had as **Imported method** and what SandBox uses, and you can change it.
 
 ## Audio Event FX
 
-Right-click an audio event › **Audio Event FX…** for its own effect chain. Effects run on the event's sound in order, before its gain and fades, and before the track's effects. Add them from the **Audio FX** tab the same way as video effects: select events, choose the effect and the preset you want, then Apply (or double-click), or drag it onto an event. The tab has 49 Audio FX in categories such as Pitch, Distortion, Ambience, EQ, Modulation, Dynamics, Restoration and Level; the [Reference](reference:components) lists them all. A few effects change the *timing* of the sound (Vibrato, Gapper/Snipper and the time stretches), so they are available on events only. **Pitch Shift** works on events and on whole tracks, but not on the master.
+Right-click an audio event › **Audio Event FX…** for its own effect chain. Effects run on the event's sound in order, before its gain and fades, and before the track's effects. Add them from the **Audio FX** tab the same way as video effects: select events, choose the effect and the preset you want, then Apply (or double-click), or drag it onto an event. The tab has 52 Audio FX in categories such as Pitch, Distortion, Ambience, EQ, Modulation, Dynamics, Restoration and Level; the [Reference](reference:components) lists them all. A few effects change the *timing* of the sound (Vibrato, Gapper/Snipper and the time stretches), so they are available on events only. **Pitch Shift** works on events and on whole tracks, but not on the master.
+
+Three of them are for sounds people usually reach for a plug-in to get:
+
+- **Bitcrusher** makes a sound coarse, like an old game or a bad sampler: fewer steps of loudness, fewer samples a second.
+- **Vocoder** makes a voice speak through a synth. It has its own carrier (a note or a chord as a saw, a pulse or noise), so you do not need a second track; if you do have your own synth sound, put it in the right channel and choose **The right channel**. More bands are clearer and ask more of the computer.
+- **Formant Filter** puts a vowel on anything (A, E, I, O or U), or swings between two.
 
 Every setting of an audio effect can have keyframes, also the ones that were left out before: switches, choices, Pitch Shift's semitones, a tempo, an EQ curve. A switch or a choice changes at its key; a number glides to the next one. Pitch and speed bend smoothly when they glide, like turning a knob on a tape machine.
 

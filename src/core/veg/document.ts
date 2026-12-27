@@ -161,6 +161,8 @@ export interface VegTrack {
   /** Custom compositing (mode 0xFFFFFFFF): the compositor plug-in's class, from the video track block (0x6C). */
   compositor?: string;
   compositeLevel?: number;
+  /** The second mode of the video track block (0x80, where the first is at 0x64): the Parent Composite Mode (0.4.0). */
+  parentMode?: number;
   compositeDepth?: number;
   effects: VegEffect[];
   /** Track FX of the second list: those after the Composite point (a compositor plug-in there composites the track). */
@@ -192,7 +194,7 @@ export interface VegMotionKey {
   position: number[];
   scale: number[];
   rotation: number[];
-  /** The vector at 0x90 (observed (1, 0, 0, 0)); not interpreted. */
+  /** The vector at 0x90, (1, 0, 0, 0) at rest: how the box stands (`orientationOf` in import.ts). */
   extra: number[];
   smoothness: number;
   color?: [number, number, number, number];

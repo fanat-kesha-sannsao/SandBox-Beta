@@ -21,13 +21,15 @@ import { isAudioEffectKind, sanitizeAudioEffectParams } from '../core/audioEffec
 import type { Params } from '../core/params.ts';
 import { compositorKindOf, sanitizeCompositorParams } from '../core/compositors.ts';
 import { newId } from '../core/model.ts';
+import { CAMERA, IDENTITY_SPACE, SPACE_FIELDS } from '../core/space.ts';
 import { createTransition, isTransitionKind } from '../core/transitions.ts';
 import { isGeneratorKind, sanitizeGeneratorParams } from '../core/generators.ts';
 import { onStoredElsewhere, store } from './store.ts';
 
 export type PresetType = 'video-fx' | 'audio-fx' | 'track-motion' | 'compositor' | 'transition' | 'generator';
 /** Track Motion presets: what part of the motion they hold. */
-export type MotionPresetPart = 'position' | 'shadow' | 'glow';
+/** 'space' (0.4.0) is a box of 3D Source Alpha: its presets are kept apart from the 2D ones. */
+export type MotionPresetPart = 'position' | 'space' | 'shadow' | 'glow';
 
 export interface UserPreset {
   /** Stable identity (drag payloads and menus refer to it, never to a list position). */
@@ -60,6 +62,7 @@ let loaded: Promise<void> | null = null;
 
 const MOTION_FIELDS: Record<MotionPresetPart, readonly string[]> = {
   position: ['x', 'y', 'w', 'h', 'rotation', 'orientation', 'px', 'py'],
+  space: SPACE_FIELDS,
   shadow: ['x', 'y', 'sx', 'sy', 'rotation', 'color', 'blur', 'intensity'],
   glow: ['x', 'y', 'sx', 'sy', 'rotation', 'color', 'blur', 'intensity'],
 };
@@ -81,7 +84,7 @@ export function validatePreset(v: unknown): UserPreset | null {
     if (type === 'generator' && isGeneratorKind(component)) return { id, type, component, name, params: sanitizeGeneratorParams(component, o.params), version };
     const ck = type === 'compositor' ? compositorKindOf(component) : null;
     if (ck) return { id, type: 'compositor', component, name, params: sanitizeCompositorParams(ck, o.params), version };
-    if (type === 'track-motion' && (component === 'position' || component === 'shadow' || component === 'glow')) {
+    if (type === 'track-motion' && (component === 'position' || component === 'space' || component === 'shadow' || component === 'glow')) {
       const src = o.params as Record<string, unknown>;
       const params: Params = {};
       for (const f of MOTION_FIELDS[component]) {
@@ -282,6 +285,15 @@ export const MOTION_FACTORY: Record<MotionPresetPart, MotionFactoryPreset[]> = {
     { name: 'Flip horizontally', params: { x: 0, y: 0, w: -1, h: 1, rotation: 0, orientation: 0, px: 0, py: 0 } },
     { name: 'Flip vertically', params: { x: 0, y: 0, w: 1, h: -1, rotation: 0, orientation: 0, px: 0, py: 0 } },
     { name: 'Tilted 15°', params: { x: 0, y: 0, w: 0.8, h: 0.8, rotation: 15, orientation: 0, px: 0, py: 0 } },
+  ],
+  space: [
+    { name: 'Default (facing the camera)', params: { ...IDENTITY_SPACE } },
+    { name: 'Farther, half as large', params: { ...IDENTITY_SPACE, z: CAMERA } },
+    { name: 'Turned to the right', params: { ...IDENTITY_SPACE, ry: 40 } },
+    { name: 'Turned to the left', params: { ...IDENTITY_SPACE, ry: -40 } },
+    { name: 'Lying back (crawl)', params: { ...IDENTITY_SPACE, rx: -60, y: -0.1 } },
+    { name: 'Floor', params: { ...IDENTITY_SPACE, rx: -90, y: -0.5, w: 2, h: 3 } },
+    { name: 'Hinged at the left edge', params: { ...IDENTITY_SPACE, px: -0.5, ry: 45 } },
   ],
   shadow: [
     { name: 'Default', params: { x: 0.012, y: -0.02, sx: 1, sy: 1, rotation: 0, color: [0, 0, 0, 1], blur: 0.3, intensity: 0.7 } },

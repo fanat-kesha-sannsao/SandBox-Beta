@@ -56,7 +56,7 @@ import { importVeg, type ImportReport } from './core/veg/import.ts';
 import { originalImport } from './core/veg/current.ts';
 import type { SelectionAnchor } from './core/selection.ts';
 
-export const APP_VERSION = '0.3.4';
+export const APP_VERSION = '0.4.0';
 
 export type { PreviewQuality, Prefs } from './persist/prefs.ts';
 export { DEFAULT_PREFS } from './persist/prefs.ts';

@@ -55,4 +55,27 @@ if ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx265; then
   ffmpeg -v error -y "${src[@]}" -c:v libx265 -pix_fmt yuv420p10le -tag:v hvc1 -x265-params log-level=error -c:a aac -shortest hevc/hevc-main10-hvc1.mp4
   ffmpeg -v error -y "${src[@]}" -c:v libx265 -pix_fmt yuv420p -x265-params log-level=error -c:a libopus -shortest hevc/hevc-main.mkv
 fi
+# 0.4.0 movies with transparency (check_mov.py): a picture with a soft edge of alpha that moves with the frame, colors
+# kept where it is clear, its frame's number in blocks along the top; as ProRes 4444 (16- and 8-bit alpha), Animation
+# and PNG; ProRes and Animation without alpha; and what a file states of its colors (elst.py's neighbour, vmhd.py).
+mkdir -p mov
+A="format=rgba,geq=r='if(lt(Y,20),255*mod(floor(N/pow(2,floor(X/40))),2),X*255/320)':g='if(lt(Y,20),255*mod(floor(N/pow(2,floor(X/40))),2),Y*255/180)':b='if(lt(Y,20),255*mod(floor(N/pow(2,floor(X/40))),2),128)':a='if(lt(Y,20),255,clip((X-80-N)*4,0,255))'"
+V=(-f lavfi -i "color=black:s=320x180:r=30:d=2")
+SND=(-f lavfi -i "aevalsrc='if(between(t,1.0,1.03),0.8*sin(2*PI*1000*t),0)':s=48000:d=2")
+ffmpeg -v error -y "${V[@]}" "${SND[@]}" -vf "$A" -c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le -alpha_bits 16 -c:a pcm_s16le mov/prores4444.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v prores_ks -profile:v 4444xq -pix_fmt yuva444p10le -alpha_bits 8 mov/prores4444xq8.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v prores_ks -profile:v hq -pix_fmt yuv422p10le mov/prores422.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v prores_ks -profile:v standard -pix_fmt yuv422p10le -flags +ildct -top 1 mov/prores422i.mov
+ffmpeg -v error -y "${V[@]}" "${SND[@]}" -vf "$A" -c:v qtrle -pix_fmt argb -g 20 -c:a aac mov/animation32.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v qtrle -pix_fmt rgb24 -g 20 mov/animation24.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v qtrle -pix_fmt rgb555be -g 20 mov/animation16.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v qtrle -pix_fmt gray -g 20 mov/animation8.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v png -pix_fmt rgba mov/png32.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v png -pix_fmt rgba64be mov/png64.mov
+ffmpeg -v error -y "${V[@]}" -vf "$A" -c:v libvpx-vp9 -pix_fmt yuva420p -b:v 2M mov/vp9alpha.webm
+ffmpeg -v error -y "${V[@]}" -vf "$A,premultiply=inplace=1" -c:v qtrle -pix_fmt argb -g 20 mov/premultiplied.mov
+ffmpeg -v error -y -f lavfi -i "color=black:s=320x180:r=30:d=2" "${SND[@]}" -vf "$A,format=yuv420p" -c:v wmv2 -b:v 3M -c:a wmav2 -b:a 128k mov/wmv2.wmv
+ffmpeg -v error -y -f lavfi -i "color=black:s=320x180:r=30:d=2" "${SND[@]}" -vf "$A,format=yuv420p" -c:v wmv1 -b:v 3M -c:a wmav1 -b:a 128k mov/wmv1.wmv
+python3 ../vmhd.py mov/premultiplied.mov mov/premultiplied-stated.mov 258
+python3 ../vmhd.py mov/animation32.mov mov/straight-stated.mov 256
 echo "Test media written to $(pwd)"

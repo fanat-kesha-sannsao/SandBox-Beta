@@ -186,7 +186,8 @@ export function videoFxIdentity(layout: string, plugin: string): VideoFxIdentity
     // VEGAS's own OFX plug-ins: Sony's prefix (the corpus) and VEGAS Creative Software's (VEGAS Pro 18),
     // optionally after "Svfx:", or a bare name. Other vendors' plug-ins of the same short name are not VEGAS's.
     const m = VEGAS_OFX.exec(plugin.replace(/^\{|\}$/g, ''));
-    return (m && OFX[m[1].toLowerCase()]) || { name: plugin, source: 'unknown' };
+    const short = m?.[1].toLowerCase() ?? '';
+    return Object.hasOwn(OFX, short) ? OFX[short] : { name: plugin, source: 'unknown' };
   }
   const g = plugin.toUpperCase();
   const ident = NATIVE_VIDEO[g] ?? { name: `Unidentified video plug-in {${plugin}}`, source: 'unknown' };
@@ -219,7 +220,7 @@ const CUSTOM_COMPOSITORS: Record<string, CompositorIdentity> = {
   // in the same order with the same event counts, as Difference (the fifth, mode 4, as Source
   // Alpha). What plug-in wrote the class in older VEGAS is not established.
   'C8C5F00A-EA00-429D-8611-9B07E90692D1': {
-    name: 'Difference (custom compositor class)', source: 'host', mode: 'difference',
+    name: 'Difference (custom compositor class)', source: 'host', mode: 'difference-2',
     evidence: 'VEGAS Pro 18 reports tracks that store this class as Difference',
   },
   // 0.2.4: VEGAS's legacy compositor plug-ins named by the VegTips list (names only). Their settings
@@ -347,6 +348,7 @@ const OFX_GENERATORS: Record<string, GeneratorIdentity> = {
 
 export function generatorIdentity(plugin: string, fileName: string): GeneratorIdentity {
   const m = VEGAS_OFX.exec(plugin.replace(/^\{|\}$/g, ''));
-  const g = GENERATORS[plugin.toUpperCase()] ?? (m && OFX_GENERATORS[m[1].toLowerCase()]);
+  const short = m?.[1].toLowerCase() ?? '';
+  const g = GENERATORS[plugin.toUpperCase()] ?? (Object.hasOwn(OFX_GENERATORS, short) ? OFX_GENERATORS[short] : undefined);
   return g ? { ...g, name: fileName.trim() || g.name } : { name: fileName.trim() || `Unidentified generator {${plugin}}` };
 }

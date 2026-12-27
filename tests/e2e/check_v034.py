@@ -137,7 +137,7 @@ def part_s(p):
     b, page, logs = editor(p, REFUSE, {'match': '.', 'times': 999})
     st = page.evaluate(STATE)
     check('S a driver that refuses everything: the workspace opens and the preview says why', st['workspace'] and 'cannot draw the preview' in st['problem'], str(st)[:300])
-    check('S ... with the program, the stage and the limits in its details', 'linking failed' in st['details'] and 'GPU limits' in st['details'] and 'SandBox 0.3' in st['details'], st['details'])
+    check('S ... with the program, the stage and the limits in its details', 'linking failed' in st['details'] and 'GPU limits' in st['details'] and 'SandBox 0.4' in st['details'], st['details'])
     import_still(page)
     saved = page.evaluate("() => { const { app } = window.sandbox; const t = app.serialize(); return { events: app.project.tracks.flatMap((t) => t.events).length, bytes: t.length }; }")
     check('S ... and importing, editing and saving still work', saved['events'] > 0 and saved['bytes'] > 200, str(saved))
@@ -351,7 +351,7 @@ def part_t(p):
     check('T an event at half speed: an octave down with None, at its own pitch with Pieces and Smooth', abs(heard['None'] - 0.5) < 0.02 and abs(heard['Pieces'] - 1) < 0.05 and abs(heard['Smooth'] - 1) < 0.02, str(heard))
     text = page.evaluate("() => window.sandbox.app.serialize()")
     kept = page.evaluate("(t) => { const { app } = window.sandbox; const flat = (o) => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v); const before = flat(app.project.tracks); app.load(t, 'x.sbx', false); return [flat(app.project.tracks) === before, JSON.parse(t).version]; }", text)
-    check('T saved in format 16 and reopened as it was', kept == [True, 16], str(kept))
+    check('T saved in this version\'s format and reopened as it was', kept == [True, 17], str(kept))
     b.close()
 
 

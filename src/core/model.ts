@@ -18,6 +18,7 @@ import type { CompositeMode } from './compositing.ts';
 import type { TrackCompositor } from './compositors.ts';
 import type { AudioEffect, PanMode } from './audioEffects.ts';
 import type { TrackEnvelope } from './envelopes.ts';
+import type { SpaceMotion } from './space.ts';
 import type { StretchSettings } from './stretch.ts';
 import { velocityTravel, velocityTurns, type VelocityPoint } from './velocity.ts';
 
@@ -136,7 +137,13 @@ export interface VideoInfo {
   rotation: 0 | 90 | 180 | 270;
   /** The picture stream's own length, the end of its last frame (0.2.6; absent in older projects). */
   duration?: Ticks;
+  /** Its pictures have transparency (0.4.0): a ProRes 4444, Animation, PNG or WebM movie, or an image of a kind that can. */
+  alpha?: true;
 }
+
+/** How a media entry's transparency is read (0.4.0): the color beside it, or already multiplied by it (black behind), or no transparency at all. */
+export type AlphaReading = 'straight' | 'premultiplied' | 'ignore';
+export const ALPHA_READINGS: readonly AlphaReading[] = ['straight', 'premultiplied', 'ignore'];
 
 export interface AudioInfo {
   sampleRate: number;
@@ -203,6 +210,8 @@ export interface Asset {
    * same file has its own.
    */
   effects?: Effect[];
+  /** How its transparency is read (0.4.0). Absent: as the file states it, straight where it states nothing. */
+  alpha?: AlphaReading;
 }
 
 /** The name an entry is known by: its native file, the name it was created with, or its file. */
@@ -492,6 +501,8 @@ export interface NativeRecord {
   mapped?: string;
   /** Carried by Re-evaluate Native Compatibility after the import (0.2.2), not by the import itself. */
   recovered?: boolean;
+  /** `mapped` is an effect the person put in the plug-in's place (0.4.0): its settings are theirs, not this record's. */
+  standIn?: true;
   /**
    * How far its settings were understood (0.2.5): 'inferred' (the meaning of something in it is not
    * confirmed), 'partial' (part of it is not processed), 'unread' (an effect SandBox has, whose
@@ -557,12 +568,12 @@ export interface NativeEventInfo {
   /**
    * The native event's own words that SandBox does not read all of (0.3.4), as numbers: its flags
    * where they are not what nearly every event has, and an audio event's stretch: the number of the
-   * method (what number means which of VEGAS's methods has not been established), its flags, the
-   * word read as Lock to stretch, and the bytes after the pitch in hex. `picture`: a video event's
+   * method (`veg/nativeStretch.ts` names it), its flags, the word before the pitch and the bytes after
+   * it in hex; `read` once the event was given the method they name (0.4.0). `picture`: a video event's
    * flags and undersample rate where they are not the usual ones.
    */
   flags?: number;
-  sound?: { method: number; flags: number; lock?: number; rest?: string };
+  sound?: { method: number; flags: number; lock?: number; rest?: string; read?: true };
   picture?: { flags: number; undersample?: number };
   /** Preserved, not rendered: effects, audio plug-ins, an unsupported generator (the event then shows nothing). */
   records?: NativeRecord[];
@@ -731,6 +742,13 @@ export interface Track {
   motion?: TrackMotion;
   /** Video, with compositing children: 2D Parent Motion of the finished group (0.2.2). Absent: none. */
   parentMotion?: TrackMotion;
+  /**
+   * Video: where the picture is in space (0.4.0; `space.ts`), used while the compositing mode is 3D Source
+   * Alpha; `motion` is used in every other mode. Each is kept while the other is in use. Absent: at rest.
+   */
+  motion3d?: SpaceMotion;
+  /** Video, with compositing children: the same of the whole group, used while the Parent Composite Mode is 3D Source Alpha. */
+  parentMotion3d?: SpaceMotion;
   /** Audio: static pan (the trim on a pan envelope), −1 left … 1 right, after the volume (0.2.2). Absent: 0. */
   pan?: number;
   /** Audio: how pan moves the sound (static pan and the pan envelope; `panMatrix`). Absent: Balance 0 dB. */

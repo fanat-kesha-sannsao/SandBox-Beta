@@ -12,6 +12,10 @@
  * workspace shows the gesture and the project changes when it ends. The
  * workspace camera and the editing options are view state, never project
  * state.
+ *
+ * In 3D Source Alpha (0.4.0) the first lane is the box in space instead: fifteen values in pixels and
+ * degrees, its own presets and its own workspace (`spaceWorkspace.ts`). The 2D box, shadow and glow keep
+ * their values and are used again in every other mode, as the box in space is kept while they are.
  */
 
 import { theme } from './theme.ts';
@@ -19,8 +23,10 @@ import { DARK_SURFACES } from './color.ts';
 import type { App } from '../app.ts';
 import type { Id, Project, Track } from '../core/model.ts';
 import { INTERPS, INTERP_LABELS, clampKeyShift, keyBefore, removeKeys, setInterp, shiftKeys, type Interp, type KeyBase } from '../core/anim.ts';
-import { COMPOSITE_LABELS, COMPOSITE_MODES, type CompositeMode } from '../core/compositing.ts';
-import { setTrack, setTrackMotion } from '../core/edit.ts';
+import { COMPOSITE_HELP, COMPOSITE_LABELS, COMPOSITE_MENU, compositeChoices, inSpace, spaceNeighbours, type CompositeMode } from '../core/compositing.ts';
+import { setTrack, setTrackMotion, setTrackSpace } from '../core/edit.ts';
+import { IDENTITY_SPACE, addSpaceKey, createSpace, setSpaceAt, spaceAt, type SpaceBox, type SpaceMotion } from '../core/space.ts';
+import { SPACE_LAYOUTS, SpaceWorkspace, type SpaceLayout, type SpaceTools } from './spaceWorkspace.ts';
 import { projectEnd } from '../core/model.ts';
 import {
   DEFAULT_GLOW, DEFAULT_SHADOW, IDENTITY_BOX, addMotionKey, apply, boxAt, boxCenter, boxMatrix, boxOf, compose, createHalo, createMotion, haloAt, haloMatrix,
@@ -36,16 +42,19 @@ import { presetBar } from './presetBar.ts';
 import { MOTION_FACTORY, type MotionPresetPart } from '../persist/userPresets.ts';
 import type { Params } from '../core/params.ts';
 
-export type Lane = 'position' | 'shadow' | 'glow';
+export type Lane = 'position' | 'space' | 'shadow' | 'glow';
+/** What the window edits: the 2D motion, and the box in space beside it. */
+type Motion = TrackMotion & { space: SpaceMotion };
 type Pt = [number, number];
 type Handle = [number, number];
 
-interface Tools {
-  rotate: boolean; snap: boolean; objectSpace: boolean; lockX: boolean; lockY: boolean;
-  lockAspect: boolean; fromCenter: boolean; noScaleX: boolean; noScaleY: boolean; grid: number;
-}
-let tools: Tools = { rotate: true, snap: false, objectSpace: false, lockX: false, lockY: false, lockAspect: true, fromCenter: true, noScaleX: false, noScaleY: false, grid: 16 };
-void store.loadPref<Partial<Tools>>('trackMotionTools').then((t) => { if (t) tools = { ...tools, ...t }; }).catch(() => {});
+type Tools = SpaceTools;
+let tools: Tools = { rotate: true, snap: false, objectSpace: false, lockX: false, lockY: false, lockZ: false, lockAspect: true, fromCenter: true, noScaleX: false, noScaleY: false, grid: 16, turnSnap: 5, layout: 'four' };
+void store.loadPref<Partial<Tools>>('trackMotionTools').then((t) => {
+  // Only what is known and of its kind: a stored value is never trusted to be one.
+  const known = Object.entries(t ?? {}).filter(([k, v]) => typeof v === typeof tools[k as keyof Tools] && (typeof v !== 'number' || (Number.isFinite(v) && v > 0)) && (k !== 'layout' || SPACE_LAYOUTS.some((l) => l.value === v)));
+  tools = { ...tools, ...Object.fromEntries(known) };
+}).catch(() => {});
 
 const HANDLES: Handle[] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
 const HIT_PX = 7;
@@ -53,12 +62,12 @@ const LANE_H = 22;
 const RULER_H = 18;
 
 type Gesture =
-  | { kind: 'move'; id: number; p0: Pt; base: Project; m0: TrackMotion; at: Ticks }
-  | { kind: 'scale'; id: number; handle: Handle; base: Project; m0: TrackMotion; at: Ticks }
-  | { kind: 'rotate'; id: number; a0: number; turned: number; last: number; base: Project; m0: TrackMotion; at: Ticks; orientation: boolean }
-  | { kind: 'pivot'; id: number; base: Project; m0: TrackMotion; at: Ticks }
+  | { kind: 'move'; id: number; p0: Pt; base: Project; m0: Motion; at: Ticks }
+  | { kind: 'scale'; id: number; handle: Handle; base: Project; m0: Motion; at: Ticks }
+  | { kind: 'rotate'; id: number; a0: number; turned: number; last: number; base: Project; m0: Motion; at: Ticks; orientation: boolean }
+  | { kind: 'pivot'; id: number; base: Project; m0: Motion; at: Ticks }
   | { kind: 'pan'; id: number; p0: Pt; c0: Pt }
-  | { kind: 'keys'; id: number; x0: number; base: Project; m0: TrackMotion; times: Set<Ticks>; lane: Lane; unpick?: Ticks }
+  | { kind: 'keys'; id: number; x0: number; base: Project; m0: Motion; times: Set<Ticks>; lane: Lane; unpick?: Ticks }
   | { kind: 'band'; id: number; x0: number; before: Set<Ticks>; lane: Lane };
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -98,6 +107,12 @@ export class TrackMotionWindow {
   private laneChecks: Record<'shadow' | 'glow', { el: HTMLElement; set(v: boolean): void }>;
   private presetBars!: Record<MotionPresetPart, { el: HTMLElement; destroy(): void }>;
   private boxProps: HTMLElement;
+  private spaceProps: HTMLElement;
+  private space: SpaceWorkspace;
+  /** Where a gesture in space began. */
+  private spaceBase: Project | null = null;
+  /** What only one of the two workspaces has a use for. */
+  private only: Record<'flat' | 'space', HTMLElement[]> = { flat: [], space: [] };
   private haloProps: HTMLElement;
   private color: HTMLInputElement;
   private timeField: HTMLInputElement;
@@ -140,15 +155,17 @@ export class TrackMotionWindow {
       current: () => {
         const m = this.motion();
         const at = this.at();
+        if (part === 'space') return { ...spaceAt(m.space, at) } as unknown as Params;
         return part === 'position' ? { ...boxAt(m, at) } as unknown as Params : { ...haloAt(this.halo(m, part), at) } as unknown as Params;
       },
       apply: (name, params) => {
         if (part === 'position') this.edit(`Preset: ${name}`, (m, at) => setBoxAt(m, at, { ...boxAt(m, at), ...(params as unknown as Partial<MotionBox>) }));
+        else if (part === 'space') this.edit(`Preset: ${name}`, (m, at) => ({ ...m, space: setSpaceAt(m.space, at, { ...spaceAt(m.space, at), ...(params as unknown as Partial<SpaceBox>) }) }));
         else this.edit(`Preset: ${name}`, (m, at) => { const hl = this.halo(m, part); return this.withHalo(m, setHaloAt(hl, at, { ...haloAt(hl, at), ...(params as unknown as Partial<HaloLook>) }), part); });
       },
       notify: (t, k) => app.notify(t, k),
     });
-    this.presetBars = { position: motionPresets('position', 'Position'), shadow: motionPresets('shadow', '2D Shadow'), glow: motionPresets('glow', '2D Glow') };
+    this.presetBars = { position: motionPresets('position', 'Position'), space: motionPresets('space', '3D Position'), shadow: motionPresets('shadow', '2D Shadow'), glow: motionPresets('glow', '2D Glow') };
     this.boxProps = h('div', { class: 'motion-props' },
       this.presetBars.position.el,
       section('Position',
@@ -162,6 +179,25 @@ export class TrackMotionWindow {
         px('X Offset', (b, W) => b.px * W, (b, v, W) => ({ ...b, px: v / W })),
         px('Y Offset', (b, _W, H) => b.py * H, (b, v, _W, H) => ({ ...b, py: v / H }))),
     );
+    const sp = (label: string, field: keyof SpaceBox, unit: 'w' | 'h' | '°', short?: string, step = unit === '°' ? 0.5 : 1) => {
+      const k = () => (unit === '°' ? 1 : this.frame()[unit === 'w' ? 0 : 1]);
+      const c = numberControl(label, 0, { step, digits: 2, unit: unit === '°' ? '°' : 'px', short, title: SPACE_HELP[field], onInput: (v, final) => this.typed(label, (m, at) => {
+        const b = { ...spaceAt(m.space, at), [field]: v / k() };
+        const was = spaceAt(m.space, at);
+        // Width and height together while the aspect is locked (the depth is a group's, and its own).
+        if (tools.lockAspect && field === 'w' && was.w) b.h = (was.h * b.w) / was.w;
+        if (tools.lockAspect && field === 'h' && was.h) b.w = (was.w * b.h) / was.h;
+        return { ...m, space: setSpaceAt(m.space, at, b) };
+      }, final), onCancel: () => this.cancel() });
+      this.fields[`space:${field}`] = c;
+      (c as NumberControl & { read?: (b: SpaceBox) => number }).read = (b) => b[field] * k();
+      return c.el;
+    };
+    this.spaceProps = h('div', { class: 'motion-props' },
+      this.presetBars.space.el,
+      section('Position', sp('Position X', 'x', 'w', 'X'), sp('Position Y', 'y', 'h', 'Y'), sp('Position Z', 'z', 'h', 'Z'), sp('Box width', 'w', 'w', 'Width'), sp('Box height', 'h', 'h', 'Height'), sp('Box depth', 'd', 'h', 'Depth')),
+      section('Orientation', sp('Orientation X', 'ox', '°', 'X'), sp('Orientation Y', 'oy', '°', 'Y'), sp('Orientation Z', 'oz', '°', 'Z')),
+      section('Rotation', sp('Rotation X', 'rx', '°', 'X'), sp('Rotation Y', 'ry', '°', 'Y'), sp('Rotation Z', 'rz', '°', 'Z'), sp('Rotation X offset', 'px', 'w', 'X Offset'), sp('Rotation Y offset', 'py', 'h', 'Y Offset'), sp('Rotation Z offset', 'pz', 'h', 'Z Offset')));
     const look = (label: string, read: (l: HaloLook, W: number, H: number) => number, write: (l: HaloLook, v: number, W: number, H: number) => HaloLook, unit: string, step = 1, min?: number, max?: number) => {
       const c = numberControl(label, 0, { step, digits: 2, unit, min, max, onInput: (v, final) => this.typed(label, (m, at) => {
         const [W, H] = this.frame();
@@ -196,47 +232,68 @@ export class TrackMotionWindow {
         look('Opacity', (l) => l.color[3] * 100, (l, v) => ({ ...l, color: [l.color[0], l.color[1], l.color[2], v / 100] }), '%', 1, 0, 100),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Color'), this.color)),
     );
+    this.space = new SpaceWorkspace({
+      frame: () => this.frame(),
+      tools: () => tools,
+      held: this.held,
+      box: () => spaceAt(this.motion().space, this.at()),
+      others: () => spaceNeighbours(this.app.viewProject, this.trackId, this.parent, this.at()),
+      begin: () => { this.spaceBase = this.app.project; this.gestureAt = this.at(); this.app.begin(); },
+      change: (b) => { const base = this.spaceBase!; const m = this.motion(base); this.show(this.apply(base, { ...m, space: setSpaceAt(m.space, this.gestureAt, b) })); },
+      end: (label) => { this.spaceBase = null; if (this.pending) { this.app.update(this.pending); this.pending = null; } this.app.end(label); },
+      cancel: () => { this.spaceBase = null; this.pending = null; this.app.cancel(); this.update(); },
+      menu: (x, y) => this.spaceMenu(x, y),
+      zoomed: (v) => { this.fields.Zoom?.set(v); },
+    });
     this.interp = h('select', { 'aria-label': 'Keyframe type', title: 'Interpolation from the keyframe at or before the cursor to the next' }, ...INTERPS.map((i) => h('option', { value: i }, INTERP_LABELS[i])));
     this.interp.addEventListener('change', () => this.changeKeys('Keyframe type', (keys, at) => {
       const i = keyBefore(keys, at);
       return i < 0 ? keys.slice() : setInterp(keys, new Set([keys[i].time]), this.interp.value as Interp);
     }));
-    const smooth = numberControl('Smoothness', 0, { step: 1, min: 0, max: 100, digits: 1, title: 'VEGAS keyframe Smoothness (kept with the keyframe; SandBox moves along the keyframe type’s curve)', onInput: (v, final) => this.typed('Smoothness', (m, at) => {
-      const i = keyBefore(m.keys, at);
+    const smooth = numberControl('Smoothness', 0, { step: 1, min: 0, max: 100, digits: 1, title: 'In 3D: how much the way of the position curves through this keyframe instead of turning a corner. In 2D it is VEGAS’s value, kept with the keyframe: SandBox moves along the keyframe type’s curve', onInput: (v, final) => this.typed('Smoothness', (m, at) => {
+      const all = this.laneKeys(m) as (KeyBase & { smoothness?: number })[];
+      const i = keyBefore(all, at);
       if (i < 0) return m;
-      const keys = m.keys.slice();
+      const keys = all.slice();
       const { smoothness: _s, ...rest } = keys[i];
       keys[i] = v ? { ...rest, smoothness: v } : rest;
-      return { ...m, keys };
+      return this.withLaneKeys(m, keys);
     }, final), onCancel: () => this.cancel() });
     this.fields.Smoothness = smooth;
     const keyProps = section('Keyframe', h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Type'), this.interp), smooth.el);
 
-    const zoom = numberControl('Zoom', 100, { step: 5, min: 1, max: 6400, digits: 1, unit: '%', onInput: (v) => { this.cam.zoom = v / 100 / this.scaleFor(); this.requestDraw(); } });
+    const zoom = numberControl('Zoom', 100, { step: 5, min: 1, max: 6400, digits: 1, unit: '%', onInput: (v) => { if (this.lane === 'space') this.space.zoomPercent = v; else this.cam.zoom = (v / 100) * this.scaleFor(); this.requestDraw(); } });
     this.fields.Zoom = zoom;
     const grid = numberControl('Grid spacing', tools.grid, { step: 1, min: 2, max: 1024, digits: 0, unit: 'px', integer: true, onInput: (v) => { tools = { ...tools, grid: v }; this.saveTools(); this.requestDraw(); } });
-    const props = h('div', { class: 'pancrop-props' }, this.boxProps, this.haloProps, keyProps, section('Workspace', zoom.el, grid.el),
+    const turnSnap = numberControl('Rotation snap', tools.turnSnap, { step: 1, min: 0.5, max: 90, digits: 1, unit: '°', title: 'With Snap on, turning by dragging goes in steps of this', onInput: (v) => { tools = { ...tools, turnSnap: v }; this.saveTools(); } });
+    this.only.space.push(turnSnap.el);
+    const props = h('div', { class: 'pancrop-props' }, this.boxProps, this.spaceProps, this.haloProps, keyProps, section('Workspace', zoom.el, grid.el, turnSnap.el),
       h('div', { class: 'button-row wrap' },
         h('button', { type: 'button', title: 'Back to no motion at the cursor (the keyframe at the cursor, or the static box)', onclick: () => this.restore() }, 'Restore'),
-        h('button', { type: 'button', title: 'Remove all keyframes, the shadow and the glow', onclick: () => this.edit('Clear motion', () => undefined) }, 'Clear all')));
+        h('button', { type: 'button', title: 'Remove all keyframes of this mode: in 2D the shadow and the glow too', onclick: () => this.edit('Clear motion', (m) => (this.lane === 'space' ? { ...m, space: createSpace() } : { ...createMotion(), space: m.space })) }, 'Clear all')));
 
     const toolBtn = (key: keyof Tools, label: string, title: string) => {
       const b = h('button', { type: 'button', class: 'toggle', title, 'aria-pressed': 'false', onclick: () => { tools = { ...tools, [key]: !tools[key] }; this.saveTools(); this.syncTools(); this.requestDraw(); } }, label);
       this.toolButtons.push([key, b]);
       return b;
     };
-    this.mode = h('select', { 'aria-label': parent ? 'Parent composite mode' : 'Composite mode', title: parent ? 'How the group composites with what is below it' : 'How the track composites with what is below it' }, ...COMPOSITE_MODES.map((m) => h('option', { value: m }, COMPOSITE_LABELS[m])));
+    this.mode = h('select', { 'aria-label': parent ? 'Parent composite mode' : 'Composite mode', title: parent ? 'How the group composites with what is below it' : 'How the track composites with what is below it' }, ...COMPOSITE_MENU.map((m) => h('option', { value: m, title: COMPOSITE_HELP[m] }, COMPOSITE_LABELS[m])));
     this.mode.addEventListener('change', () => this.app.edit('Composite mode', (p) => setTrack(p, trackId, parent ? { parentMode: this.mode.value as CompositeMode } : { compositeMode: this.mode.value as CompositeMode })));
+    const layout = h('select', { 'aria-label': 'Views', title: 'What the workspace shows. In a narrow one the four views are shown one at a time' }, ...SPACE_LAYOUTS.map((x) => h('option', { value: x.value }, x.label)));
+    layout.value = tools.layout;
+    layout.addEventListener('change', () => { tools = { ...tools, layout: layout.value as SpaceLayout }; this.saveTools(); this.requestDraw(); });
+    const lockZ = toolBtn('lockZ', 'Z̸', 'Prevent movement (Z): nearer and farther');
+    this.only.space.push(layout, lockZ);
     const toolbar = h('div', { class: 'pancrop-tools', role: 'toolbar', 'aria-label': 'Track Motion options' },
-      this.mode, h('span', { class: 'sep' }),
+      this.mode, layout, h('span', { class: 'sep' }),
       toolBtn('rotate', '⟲', 'Enable rotation'), toolBtn('snap', '#', 'Snap to grid'), toolBtn('objectSpace', 'Obj', 'Edit in object space (move along the box’s own axes)'),
       h('span', { class: 'sep' }),
-      toolBtn('lockX', '↮', 'Prevent movement (X)'), toolBtn('lockY', '↕̸', 'Prevent movement (Y)'),
+      toolBtn('lockX', '↮', 'Prevent movement (X)'), toolBtn('lockY', '↕̸', 'Prevent movement (Y)'), lockZ,
       h('span', { class: 'sep' }),
       toolBtn('lockAspect', '⊡', 'Lock aspect ratio'), toolBtn('fromCenter', '⊙', 'Scale about center'), toolBtn('noScaleX', 'W̸', 'Prevent scaling (X)'), toolBtn('noScaleY', 'H̸', 'Prevent scaling (Y)'),
       this.held.el,
       h('span', { class: 'spacer' }),
-      iconButton('fit', 'Fit the frame in view', () => { this.cam.zoom = 0; this.requestDraw(); }),
+      iconButton('fit', 'Fit the frame in view (in 3D: every view as at first, Perspective at the camera)', () => { if (this.lane === 'space') this.space.fit(); else this.cam.zoom = 0; this.requestDraw(); }),
     );
     this.laneChecks = {
       shadow: checkControl('2D Shadow', false, (v) => this.toggleHalo('shadow', v), 'Draw the 2D shadow (its keyframes are kept when off)'),
@@ -244,7 +301,7 @@ export class TrackMotionWindow {
     };
     const laneLabel = (lane: Lane, content: HTMLElement | string) => {
       // A click on the lane's switch is the switch's (its change event comes after this click and selects the lane itself).
-      const el = h('div', { class: 'motion-lane-label', 'data-lane': lane, onclick: (e: Event) => { if (!(e.target as HTMLElement).closest('label.check')) this.setLane(lane); } }, content);
+      const el = h('div', { class: 'motion-lane-label', 'data-lane': lane, onclick: (e: Event) => { if (!(e.target as HTMLElement).closest('label.check')) this.setLane(lane === 'position' ? this.boxLane() : lane); } }, content);
       return el;
     };
     this.timeField = h('input', { type: 'text', class: 'time-field', 'aria-label': 'Cursor time', spellcheck: 'false' });
@@ -265,28 +322,33 @@ export class TrackMotionWindow {
       h('div', { class: 'motion-lane-labels' }, h('div', { class: 'motion-ruler-pad' }), laneLabel('position', 'Position'), laneLabel('shadow', this.laneChecks.shadow.el), laneLabel('glow', this.laneChecks.glow.el)),
       this.lanes);
     this.win.body.classList.add('pancrop-body');
-    this.win.body.append(h('div', { class: 'pancrop motion' }, props, h('div', { class: 'pancrop-stage' }, toolbar, this.canvas), h('div', { class: 'keyframes motion-keys' }, lanesBox, keysBar)));
+    this.win.body.append(h('div', { class: 'pancrop motion' }, props, h('div', { class: 'pancrop-stage' }, toolbar, this.canvas, this.space.canvas), h('div', { class: 'keyframes motion-keys' }, lanesBox, keysBar)));
     this.win.footer.append(h('button', { type: 'button', class: 'primary', onclick: () => this.win.close() }, 'Close'));
-    this.win.onCancel = () => { if (this.gesture) this.cancelGesture(); else this.win.close(); };
+    this.win.onCancel = () => { if (this.gesture) this.cancelGesture(); else if (!this.space.cancel()) this.win.close(); };
     this.win.onClose = () => this.destroy();
     this.win.el.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
       if (e.key === 'Delete') { e.preventDefault(); this.deleteKeys(); }
       if (e.key === 'Insert') { e.preventDefault(); this.addKey(); }
+      // What is done here is done to the project at once, so it is undone from here too (other windows' keys stay theirs).
+      const undo = (e.ctrlKey || e.metaKey) && !e.altKey ? e.key.toLowerCase() : '';
+      if ((undo === 'z' || undo === 'y') && !app.history.inTransaction) { e.preventDefault(); if (undo === 'z' && !e.shiftKey) app.undo(); else app.redo(); }
     });
     this.attachWorkspace();
     this.attachLanes();
     this.unsubscribe = app.subscribe(() => this.update());
     this.resize = new ResizeObserver(() => this.requestDraw());
     this.resize.observe(this.canvas);
+    this.resize.observe(this.space.canvas);
     this.resize.observe(this.lanes);
     this.syncTools();
-    this.setLane('position');
+    this.setLane(this.boxLane());
   }
 
   private destroy(): void {
     for (const b of Object.values(this.presetBars)) b.destroy();
     if (this.gesture) this.cancelGesture();
+    this.space.cancel();
     this.unsubscribe();
     this.resize.disconnect();
   }
@@ -301,9 +363,15 @@ export class TrackMotionWindow {
   }
 
   /** The motion as shown: the gesture's pending state, else the project's (or none yet). */
-  private motion(p: Project = this.pending ?? this.app.viewProject): TrackMotion {
+  private motion(p: Project = this.pending ?? this.app.viewProject): Motion {
     const t = this.track(p);
-    return (this.parent ? t?.parentMotion : t?.motion) ?? createMotion();
+    return { ...((this.parent ? t?.parentMotion : t?.motion) ?? createMotion()), space: (this.parent ? t?.parentMotion3d : t?.motion3d) ?? createSpace() };
+  }
+
+  /** The lane of the box: in space while the mode is 3D Source Alpha. */
+  private boxLane(): Lane {
+    const t = this.track(this.app.viewProject);
+    return inSpace(this.parent ? t?.parentMode : t?.compositeMode) ? 'space' : 'position';
   }
 
   private halo(m: TrackMotion, lane: Lane = this.lane): Halo {
@@ -311,7 +379,7 @@ export class TrackMotionWindow {
     return m[which] ?? createHalo(which === 'glow' ? DEFAULT_GLOW : DEFAULT_SHADOW);
   }
 
-  private withHalo(m: TrackMotion, hl: Halo, lane: Lane = this.lane): TrackMotion {
+  private withHalo<M extends TrackMotion>(m: M, hl: Halo, lane: Lane = this.lane): M {
     return { ...m, [lane === 'glow' ? 'glow' : 'shadow']: hl };
   }
 
@@ -319,23 +387,31 @@ export class TrackMotionWindow {
     return snapToFrame(this.app.time, this.app.project.settings.rate);
   }
 
-  private apply(p: Project, m: TrackMotion | undefined): Project {
-    return setTrackMotion(p, this.trackId, this.parent, m);
+  private apply(p: Project, m: Motion): Project {
+    const { space, ...flat } = m;
+    const was = this.motion(p);
+    // Only what was changed is written: the other mode's motion stays the object it is.
+    let out = JSON.stringify(flat) === JSON.stringify({ ...was, space: undefined }) ? p : setTrackMotion(p, this.trackId, this.parent, flat);
+    if (space !== was.space) out = setTrackSpace(out, this.trackId, this.parent, space);
+    return out;
   }
 
   /** One undo step from the committed project. */
-  private edit(label: string, fn: (m: TrackMotion, at: Ticks) => TrackMotion | undefined): void {
+  private edit(label: string, fn: (m: Motion, at: Ticks) => Partial<Motion>): void {
     const at = this.at();
-    this.app.edit(label, (p) => this.apply(p, fn(this.motion(p), at)));
+    this.app.edit(label, (p) => { const m = this.motion(p); return this.apply(p, { space: m.space, ...fn(m, at) } as Motion); });
   }
 
   /** A typed or scrubbed value: a transaction while it runs, one undo step when it ends. */
   private typedBase: Project | null = null;
-  private typed(label: string, fn: (m: TrackMotion, at: Ticks) => TrackMotion, final: boolean): void {
-    const at = this.at();
-    if (!this.typedBase) { this.typedBase = this.app.project; this.app.begin(); }
+  /** The time a drag or a scrubbed value began at: it writes its keyframe there, also when playback goes on. */
+  private gestureAt: Ticks = 0;
+  private typed(label: string, fn: (m: Motion, at: Ticks) => Partial<Motion>, final: boolean): void {
+    if (!this.typedBase) { this.typedBase = this.app.project; this.gestureAt = this.at(); this.app.begin(); }
+    const at = this.gestureAt;
     const base = this.typedBase;
-    this.app.update(this.apply(base, fn(this.motion(base), at)));
+    const m = this.motion(base);
+    this.app.update(this.apply(base, { space: m.space, ...fn(m, at) } as Motion));
     if (final) this.endTyped(label);
   }
 
@@ -350,7 +426,8 @@ export class TrackMotionWindow {
   }
 
   private restore(): void {
-    if (this.lane === 'position') this.edit('Restore motion', (m, at) => setBoxAt(m, at, IDENTITY_BOX));
+    if (this.lane === 'space') this.edit('Restore motion', (m, at) => ({ ...m, space: setSpaceAt(m.space, at, IDENTITY_SPACE) }));
+    else if (this.lane === 'position') this.edit('Restore motion', (m, at) => setBoxAt(m, at, IDENTITY_BOX));
     else this.edit(`Restore ${this.lane === 'glow' ? '2D Glow' : '2D Shadow'}`, (m, at) => this.withHalo(m, setHaloAt(this.halo(m), at, this.lane === 'glow' ? DEFAULT_GLOW : DEFAULT_SHADOW)));
   }
 
@@ -362,20 +439,26 @@ export class TrackMotionWindow {
   setLane(lane: Lane): void {
     this.lane = lane;
     this.selected.clear();
+    const box = lane === 'position' || lane === 'space';
     this.boxProps.hidden = lane !== 'position';
-    this.haloProps.hidden = lane === 'position';
+    this.spaceProps.hidden = lane !== 'space';
+    this.haloProps.hidden = box;
+    this.canvas.hidden = lane === 'space';
+    this.space.canvas.hidden = lane !== 'space';
+    for (const el of this.only.space) el.hidden = lane !== 'space';
     this.presetBars.shadow.el.hidden = lane !== 'shadow';
     this.presetBars.glow.el.hidden = lane !== 'glow';
-    this.fields.Smoothness.el.hidden = lane !== 'position';
-    for (const el of this.win.el.querySelectorAll<HTMLElement>('.motion-lane-label')) el.classList.toggle('on', el.dataset.lane === lane);
+    this.fields.Smoothness.el.hidden = !box;
+    for (const el of this.win.el.querySelectorAll<HTMLElement>('.motion-lane-label')) el.classList.toggle('on', el.dataset.lane === lane || (box && el.dataset.lane === 'position'));
     this.update();
   }
 
-  private laneKeys(m: TrackMotion, lane: Lane = this.lane): readonly KeyBase[] {
-    return lane === 'position' ? m.keys : this.halo(m, lane).keys;
+  private laneKeys(m: Motion, lane: Lane = this.lane): readonly KeyBase[] {
+    return lane === 'space' ? m.space.keys : lane === 'position' ? m.keys : this.halo(m, lane).keys;
   }
 
-  private withLaneKeys(m: TrackMotion, keys: KeyBase[], lane: Lane = this.lane): TrackMotion {
+  private withLaneKeys(m: Motion, keys: KeyBase[], lane: Lane = this.lane): Motion {
+    if (lane === 'space') return { ...m, space: { ...m.space, keys: keys as SpaceMotion['keys'] } };
     if (lane === 'position') return { ...m, keys: keys as TrackMotion['keys'] };
     return this.withHalo(m, { ...this.halo(m, lane), keys: keys as Halo['keys'] }, lane);
   }
@@ -385,7 +468,7 @@ export class TrackMotionWindow {
   }
 
   private addKey(): void {
-    this.changeKeys('Add keyframe', (keys, at) => (this.lane === 'position' ? addMotionKey(keys as TrackMotion['keys'], at, boxOf) : addMotionKey(keys as Halo['keys'], at, lookOf)));
+    this.changeKeys('Add keyframe', (keys, at) => (this.lane === 'space' ? addSpaceKey(keys as SpaceMotion['keys'], at) : this.lane === 'position' ? addMotionKey(keys as TrackMotion['keys'], at, boxOf) : addMotionKey(keys as Halo['keys'], at, lookOf)));
   }
 
   private deleteKeys(): void {
@@ -417,28 +500,44 @@ export class TrackMotionWindow {
   update(): void {
     const track = this.track();
     if (!track || track.type !== 'video') { this.win.close(); return; }
+    // The mode decides what the window edits, wherever it was chosen.
+    const boxes = this.boxLane();
+    if (this.lane !== boxes && (this.lane === 'position' || this.lane === 'space' || boxes === 'space')) { if (this.gesture) this.cancelGesture(); this.space.cancel(); this.setLane(boxes); return; }
+    this.laneChecks.shadow.el.classList.toggle('unused', boxes === 'space');
+    this.laneChecks.glow.el.classList.toggle('unused', boxes === 'space');
+    for (const [k, c] of Object.entries({ shadow: this.laneChecks.shadow.el, glow: this.laneChecks.glow.el })) {
+      const input = c.querySelector('input');
+      if (input) input.disabled = boxes === 'space';
+      c.title = boxes === 'space' ? `The 2D ${k === 'glow' ? 'Glow' : 'Shadow'} is kept and not drawn in 3D Source Alpha` : `Draw the 2D ${k} (its keyframes are kept when off)`;
+    }
     const m = this.motion();
     const at = this.at();
     const [W, H] = this.frame();
     const b = boxAt(m, at);
+    const s = spaceAt(m.space, at);
     for (const [k, c] of Object.entries(this.fields)) {
       const read = (c as NumberControl & { read?: (v: never, W: number, H: number) => number }).read;
       if (!read) continue;
-      if (k.startsWith('halo:')) c.set(read(haloAt(this.halo(m), at) as never, W, H));
+      if (k.startsWith('space:')) c.set(read(s as never, W, H));
+      else if (k.startsWith('halo:')) c.set(read(haloAt(this.halo(m), at) as never, W, H));
       else c.set(read(b as never, W, H));
     }
     const keys = this.laneKeys(m);
     const i = keyBefore(keys, at);
     this.interp.value = (keys[Math.max(0, i)] ?? keys[0]).interp;
-    if (this.lane === 'position') this.fields.Smoothness.set(m.keys[Math.max(0, i)]?.smoothness ?? 0);
-    if (this.lane !== 'position') {
+    const boxed = this.lane === 'position' || this.lane === 'space';
+    if (boxed) this.fields.Smoothness.set((keys[Math.max(0, i)] as { smoothness?: number } | undefined)?.smoothness ?? 0);
+    if (!boxed) {
       const c = haloAt(this.halo(m), at).color;
       const hex = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
       if (document.activeElement !== this.color) this.color.value = `#${hex(c[0])}${hex(c[1])}${hex(c[2])}`;
     }
     this.laneChecks.shadow.set(!!m.shadow?.on);
     this.laneChecks.glow.set(!!m.glow?.on);
-    this.mode.value = (this.parent ? track.parentMode : track.compositeMode) ?? 'source-alpha';
+    const mode = (this.parent ? track.parentMode : track.compositeMode) ?? 'source-alpha';
+    const choices = compositeChoices(mode);
+    if (this.mode.options.length !== choices.length) this.mode.replaceChildren(...choices.map((m) => h('option', { value: m, title: COMPOSITE_HELP[m] }, COMPOSITE_LABELS[m])));
+    this.mode.value = mode;
     if (document.activeElement !== this.timeField) this.timeField.value = formatTimecode(this.app.time, this.app.project.settings.rate);
     const onKey = keys.some((k) => k.time === at);
     this.status.textContent = keys.length > 1 ? (onKey ? 'At a keyframe' : 'Between keyframes: editing adds one') : 'Static (one keyframe): add a keyframe to animate';
@@ -448,7 +547,7 @@ export class TrackMotionWindow {
   private requestDraw(): void {
     if (this.drawQueued) return;
     this.drawQueued = true;
-    requestAnimationFrame(() => { this.drawQueued = false; this.draw(); this.drawLanes(); });
+    requestAnimationFrame(() => { this.drawQueued = false; if (this.lane === 'space') this.space.draw(); else this.draw(); this.drawLanes(); });
   }
 
   // Workspace
@@ -699,6 +798,20 @@ export class TrackMotionWindow {
     });
   }
 
+  private spaceMenu(x: number, y: number): void {
+    const change = (label: string, f: (b: SpaceBox, W: number, H: number) => Partial<SpaceBox>) => ({ label, run: () => this.edit(label, (m, at) => { const b = spaceAt(m.space, at); return { ...m, space: setSpaceAt(m.space, at, { ...b, ...f(b, ...this.frame()) }) }; }) });
+    showMenu(x, y, [
+      { label: 'Restore', run: () => this.restore() },
+      change('Center', () => ({ x: 0, y: 0, z: 0 })),
+      change('Face the Camera', () => ({ ox: 0, oy: 0, oz: 0, rx: 0, ry: 0, rz: 0 })),
+      change('Flip Horizontal', (b) => ({ w: -b.w })),
+      change('Flip Vertical', (b) => ({ h: -b.h })),
+      null,
+      { ...change('Match Output Aspect', (b) => ({ h: Math.sign(b.h || 1) * Math.abs(b.w) })), title: 'Make the box the project’s shape (its width decides)' },
+      { ...change('Match Square Aspect', (b, W, H) => ({ h: (Math.sign(b.h || 1) * Math.abs(b.w) * W) / H })), title: 'Make the box square (its width decides)' },
+    ]);
+  }
+
   private gestureMove(e: PointerEvent): void {
     const gs = this.gesture!;
     if (gs.id !== e.pointerId) return;
@@ -716,14 +829,14 @@ export class TrackMotionWindow {
   }
 
   /** The motion a workspace gesture makes, from where it began. */
-  private gestureResult(gs: Exclude<Gesture, { kind: 'pan' | 'keys' | 'band' }>, q: Pt, e: PointerEvent): TrackMotion {
+  private gestureResult(gs: Exclude<Gesture, { kind: 'pan' | 'keys' | 'band' }>, q: Pt, e: PointerEvent): Motion {
     const [W, H] = this.frame();
     const m0 = gs.m0;
     const at = gs.at;
     const lane = this.lane;
     const s0 = this.shape(m0, at);
     const snap = (v: number) => (tools.snap ? Math.round(v / tools.grid) * tools.grid : v);
-    const writeBox = (b: MotionBox) => setBoxAt(m0, at, b);
+    const writeBox = (b: MotionBox): Motion => ({ ...setBoxAt(m0, at, b), space: m0.space });
     const writeLook = (l: HaloLook) => this.withHalo(m0, setHaloAt(this.halo(m0), at, l), lane);
     const b0 = boxAt(m0, at);
     const l0 = haloAt(this.halo(m0), at);
@@ -841,7 +954,7 @@ export class TrackMotionWindow {
   private laneRange(): { t0: number; span: number } {
     if (!this.view.span) {
       const m = this.motion();
-      const end = Math.max(projectEnd(this.app.project), ...[m.keys, m.shadow?.keys ?? [], m.glow?.keys ?? []].flat().map((k) => k.time), this.app.time);
+      const end = Math.max(projectEnd(this.app.project), ...[m.keys, m.space.keys, m.shadow?.keys ?? [], m.glow?.keys ?? []].flat().map((k) => k.time), this.app.time);
       this.view = { t0: 0, span: Math.max(10 * TICKS_PER_SECOND, end * 1.1) };
     }
     return this.view;
@@ -887,13 +1000,14 @@ export class TrackMotionWindow {
       g.fillText(formatTimecode(t, rate), x + 3, 11);
     }
     const m = this.motion();
-    const lanes: Lane[] = ['position', 'shadow', 'glow'];
+    const boxes = this.boxLane();
+    const lanes: Lane[] = [boxes, 'shadow', 'glow'];
     lanes.forEach((lane, i) => {
       const y = RULER_H + i * LANE_H;
       g.fillStyle = lane === this.lane ? theme.s.panel2 : theme.s.input;
       g.fillRect(0, y, r.width, LANE_H - 1);
-      const on = lane === 'position' || !!m[lane]?.on;
-      const keys = lane === 'position' ? m.keys : m[lane]?.keys ?? [];
+      const on = lane === boxes || (boxes !== 'space' && !!m[lane as 'shadow' | 'glow']?.on);
+      const keys = lane === boxes ? this.laneKeys(m, lane) : m[lane as 'shadow' | 'glow']?.keys ?? [];
       for (const k of keys) {
         const x = this.laneX(k.time);
         if (x < -6 || x > r.width + 6) continue;
@@ -920,7 +1034,9 @@ export class TrackMotionWindow {
     });
     const laneAt = (y: number): Lane | null => {
       const i = Math.floor((y - RULER_H) / LANE_H);
-      return y < RULER_H ? null : (['position', 'shadow', 'glow'] as const)[i] ?? null;
+      const lane = y < RULER_H ? null : ([this.boxLane(), 'shadow', 'glow'] as const)[i] ?? null;
+      // In 3D the 2D lanes only show what is kept.
+      return lane && lane !== this.boxLane() && this.boxLane() === 'space' ? null : lane;
     };
     const keyAt = (lane: Lane, x: number): Ticks | null => {
       const keys = this.laneKeys(this.motion(), lane);
@@ -1013,6 +1129,14 @@ export class TrackMotionWindow {
     });
   }
 }
+
+const SPACE_HELP: Record<keyof SpaceBox, string> = {
+  x: 'Right of the frame\'s middle', y: 'Up from the frame\'s middle', z: 'Away from the camera (negative: nearer)', w: 'Across; negative mirrors', h: 'Up and down; negative mirrors',
+  d: 'How far apart in depth the children of this group are: at the depth it starts with, as they were placed. A picture of its own is flat, so there it changes nothing',
+  ox: 'How the box stands: its top toward you. Between keyframes an orientation takes the shortest way', oy: 'How the box stands: its right edge away from you', oz: 'How the box stands: counterclockwise',
+  rx: 'Turned about its offset point: the top toward you. A rotation counts its turns: 720° turns twice', ry: 'Turned about its offset point: the right edge away from you', rz: 'Turned about its offset point: counterclockwise',
+  px: 'The point it rotates about, right of the box\'s middle', py: 'The point it rotates about, up from the box\'s middle', pz: 'The point it rotates about, behind the box\'s middle',
+};
 
 function section(title: string, ...children: (HTMLElement | null)[]): HTMLElement {
   return h('div', { class: 'prop-section' }, h('div', { class: 'section-label' }, title), ...children);

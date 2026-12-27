@@ -270,19 +270,24 @@ export function edgeSigma(blur: number, width: number): number {
 /** The sigma a halo is blurred with, in frame pixels. */
 export const haloBlur = (l: HaloDrawn, width: number): number => (l.law === 'edge' ? edgeSigma(l.blur, width) : haloSigma(l.blur, width));
 
+/** A value within what project files hold (places and sizes in frames, angles in degrees): 0 where it is no number. */
+const within = (v: number, limit: number): number => (Number.isFinite(v) ? Math.min(limit, Math.max(-limit, v)) : 0);
+
 /**
  * Writes `box` at project time `t`: the key at `t` (or the only key, a static
  * motion) takes it; elsewhere a key is created there, splitting its segment
  * exactly. Smoothness of a new key follows the key it splits.
  */
-export function setBoxAt(m: TrackMotion, t: Ticks, box: MotionBox): TrackMotion {
+export function setBoxAt(m: TrackMotion, t: Ticks, asked: MotionBox): TrackMotion {
+  const box = Object.fromEntries(Object.entries(boxOf(asked)).map(([f, v]) => [f, within(v as number, f === 'orientation' || f === 'rotation' ? 1e6 : 1e4)])) as unknown as MotionBox;
   const edited = updateKeyAt(m.keys, t, (k) => ({ ...k, ...box }));
   if (edited) return { ...m, keys: edited };
   const keys = insertKey(m.keys, t, boxOf, (base, v) => ({ ...base, ...v }));
   return { ...m, keys: keys.map((k) => (k.time === t ? { ...k, ...box } : k)) };
 }
 
-export function setHaloAt(h: Halo, t: Ticks, look: HaloLook): Halo {
+export function setHaloAt(h: Halo, t: Ticks, asked: HaloLook): Halo {
+  const look: HaloLook = { ...asked, x: within(asked.x, 1e4), y: within(asked.y, 1e4), sx: within(asked.sx, 1e4), sy: within(asked.sy, 1e4), rotation: within(asked.rotation, 1e6) };
   const edited = updateKeyAt(h.keys, t, (k) => ({ ...k, ...lookOf(look) }));
   if (edited) return { ...h, keys: edited };
   const keys = insertKey(h.keys, t, lookOf, (base, v) => ({ ...base, ...v }));

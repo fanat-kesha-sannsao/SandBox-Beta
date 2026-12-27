@@ -19,6 +19,8 @@ import { applyLut, lutOf } from './lut.ts';
 import { MAX_FEATHER, affineAbout, anchor, ellipsePath, maskCoverage, newPath, rectanglePath, transformPath, type MaskState } from './mask.ts';
 import type { MaskPath } from './model.ts';
 import { r250 } from './r250.ts';
+import { RUN_040, plan040 } from './effects040.ts';
+import { isKind040 } from './effects040Info.ts';
 import { secondaryColor, secondaryNumbers } from './secondary.ts';
 import type { Params } from './params.ts';
 import type { Rate } from './time.ts';
@@ -323,6 +325,7 @@ function extremes(first: number, start: number, rx: number, ry: number, round: b
 
 /** An effect's passes on a w×h frame, or none when it changes nothing. The last pass's result is the effect's. */
 export function plan026(kind: Kind026, q: Params, w: number, h: number): Pass026[] {
+  if (isKind040(kind)) return plan040(kind, q, w, h);
   const longer = Math.max(w, h);
   const time = num(q.time);
   const one = (run: string, p: number[] = [], t?: Float32Array): Pass026[] => [{ run, from: [0], p, ...(t ? { table: t } : {}) }];
@@ -739,6 +742,7 @@ const NLM_STEP = 2;
 const NLM_SIDE = 3;
 
 const RUN: Record<string, Fn> = {
+  ...RUN_040,
   tv: (c, x, y) => {
     const { p, w, h, in: [img] } = c;
     const row = Math.floor(y);

@@ -19,6 +19,7 @@ import { APP_VERSION } from '../app.ts';
 import { formatTimecode } from '../core/time.ts';
 import { h } from './dom.ts';
 import { modal, relinkDialog } from './dialogs.ts';
+import { openPluginManager } from './openPlugins.ts';
 import { previewToggle } from './toolWindow.ts';
 import { NO_VEGAS_COMPARISON, PROCESSING_LABELS, processingLines } from '../core/veg/summary.ts';
 import type { ProcessingCounts } from '../core/model.ts';
@@ -144,7 +145,8 @@ export function importReportDialog(app: App, report: ImportReport | null, view: 
   const json = h('button', { type: 'button', title: 'Save both reports as a JSON file on this computer (for a bug report). Nothing is sent anywhere.', onclick: () => diagnosticDialog(app, report) }, 'Export JSON…');
   const recover = recoverableCount(app.project);
   const reeval = h('button', { type: 'button', title: 'Turn kept native effects that SandBox now has into its own effects, and correct what earlier versions read wrongly (one undo step)', disabled: !recover && !mayRevise(app.project), onclick: () => { d.close(); recoveryDialog(app); } }, recover ? `Re-evaluate (${recover})…` : mayRevise(app.project) ? 'Re-evaluate…' : 'Nothing to Re-evaluate');
-  d.footer.append(copy, json, reeval, ...(report ? [locate] : []), h('button', { type: 'button', class: missing.length ? '' : 'primary', onclick: () => d.close() }, 'Close'));
+  const plugins = h('button', { type: 'button', title: 'Each plug-in the project names, what runs for it and what that rests on', onclick: () => { d.close(); openPluginManager(app); } }, 'Plugin Manager…');
+  d.footer.append(copy, json, plugins, reeval, ...(report ? [locate] : []), h('button', { type: 'button', class: missing.length ? '' : 'primary', onclick: () => d.close() }, 'Close'));
   render();
 }
 

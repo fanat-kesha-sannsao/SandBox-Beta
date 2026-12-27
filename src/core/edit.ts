@@ -5,11 +5,12 @@
  * aligned.
  */
 
-import type { Take } from './model.ts';
+import type { AlphaReading, Take } from './model.ts';
 import { MAX_TAKES } from './model.ts';
 import type { Asset, AudioEvent, FadeCurve, GeneratedSource, Id, Marker, MasterBus, PanCrop, Project, TextStyle, TimelineEvent, Track, TrackType, VideoEvent } from './model.ts';
 import { withMaster } from './master.ts';
 import { isIdentityBox, type TrackMotion } from './motion.ts';
+import { isIdentitySpace, type SpaceMotion } from './space.ts';
 import { MAX_VELOCITY_POINTS, VELOCITY_RANGE, type VelocityPoint } from './velocity.ts';
 import { cleanStretch, type StretchSettings } from './stretch.ts';
 import { advanceContent, createTrack, eventEnd, isRetimed, minEventLength, newId, sortEvents, sourceBase, sourceDelta, sourceBounds, sourceRange, sourceSize, withClock, MAX_RATE, MIN_RATE, MAX_LEAD, VEGAS_AAC_LEAD } from './model.ts';
@@ -416,6 +417,18 @@ export function setTrackMotion(p: Project, id: Id, parent: boolean, m: TrackMoti
     const key = parent ? 'parentMotion' : 'motion';
     const empty = !m || (m.keys.length === 1 && isIdentityBox(m.keys[0]) && !m.keys[0].smoothness && !m.shadow && !m.glow);
     if (empty) delete next[key];
+    else next[key] = m;
+    return next;
+  }));
+}
+
+/** Sets where a video track (or, with `parent`, its group) is in space. A single key at rest is the same as none and is not kept. */
+export function setTrackSpace(p: Project, id: Id, parent: boolean, m: SpaceMotion | undefined): Project {
+  return withTracks(p, p.tracks.map((t) => {
+    if (t.id !== id || t.type !== 'video') return t;
+    const next: Track = { ...t };
+    const key = parent ? 'parentMotion3d' : 'motion3d';
+    if (!m || (m.keys.length === 1 && isIdentitySpace(m.keys[0]) && !m.keys[0].smoothness)) delete next[key];
     else next[key] = m;
     return next;
   }));
@@ -1327,6 +1340,7 @@ function bindAsset(old: Asset, found: Asset, unstatedLead: boolean): Asset {
   const original = old.original ?? (old.origin ? undefined : old.name);
   if (original !== undefined && original !== asset.name) asset.original = original;
   if (old.effects?.length && asset.video) asset.effects = old.effects;
+  if (old.alpha && asset.video) asset.alpha = old.alpha;
   return asset;
 }
 
@@ -1378,6 +1392,14 @@ export function setAssetLead(p: Project, id: Id, lead: number): Project {
   if (!a?.audio || (a.audio.lead ?? 0) === n) return p;
   const { lead: _l, ...audio } = a.audio;
   return { ...p, assets: { ...p.assets, [id]: { ...a, audio: n ? { ...audio, lead: n } : audio } } };
+}
+
+/** Sets how an entry's transparency is read (`Asset.alpha`); null follows the file. */
+export function setAssetAlpha(p: Project, id: Id, alpha: AlphaReading | null): Project {
+  const a = p.assets[id];
+  if (!a?.video || (a.alpha ?? null) === alpha) return p;
+  const { alpha: _a, ...rest } = a;
+  return { ...p, assets: { ...p.assets, [id]: alpha ? { ...rest, alpha } : rest } };
 }
 
 /** Turns looping on or off; off is refused (null) while events read past the end of the file. */

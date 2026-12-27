@@ -140,8 +140,8 @@ export interface Call026 {
   step: Stepper;
   /** The settings at index 0. */
   first: Params;
-  /** An oscillator's phase (turns) at index 0, from its rate (Hz) by the settings. */
-  phase: (rate: (q: Params) => number) => number;
+  /** An oscillator's phase (turns) at index 0, from its rate (Hz) by the settings; `name` tells an effect's several apart. */
+  phase: (rate: (q: Params) => number, name?: string) => number;
 }
 type Run = (c: Call026) => void;
 

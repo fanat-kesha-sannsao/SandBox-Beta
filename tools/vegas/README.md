@@ -64,6 +64,29 @@ mcs -langversion:5 -r:System.Windows.Forms.dll -out:inventory-check.exe ../SandB
 mono inventory-check.exe > inventory-check.json
 ```
 
+## `SandBoxFixtures.cs` (makes test projects)
+
+**Status:** written for SandBox 0.4.0, **not yet run inside VEGAS**. It compiles as C# 5 and builds its four projects
+against stand-ins for VEGAS's classes (`check/FixturesStandIns.cs`), which follow the documented names; what a real
+VEGAS does not take goes to a log instead of stopping it.
+
+It builds small projects that answer what SandBox had to infer. In a **new, empty project**, choose **Tools ›
+Scripting › Run Script…**, pick an empty folder, and answer Yes for one fixture:
+
+| Fixture | What it holds | What it settles | What to send back |
+| --- | --- | --- | --- |
+| 3D | 30 settings of 3D Track Motion, one second each, two pictures through each other, a moving track, a parent in 3D and a flat one | the sign of Y, the order of the turns, what Orientation and Rotation do together, depth, the numbers of the modes | the `.veg` and a render |
+| Stretch | every élastique mode, every Classic mode and None, at 80 % speed and at full speed, three semitones down; formants and lock | which number is which, and where the record keeps it | the `.veg`; a WAV render helps |
+| Flip | Pan/Crop flipped each way, four boxes, straight and turned, with Stretch to fill frame on and off | how VEGAS mirrors a picture that does not fill the frame | the `.veg` and a render |
+| Plug-ins | every preset of the NewBlue Motion, Film and Dream Glow effects and of the bitcrusher and vocoder plug-ins that are installed, with the names and values of OFX settings in the log | how those plug-ins store their settings and what each does | the `.veg`, the log and a render |
+
+It writes only into the folder you pick (a picture, a sound, the project and the log), never into a project that has
+tracks, and does not render: do that yourself, to MP4 at the project's own size. The log names plug-ins and
+settings and holds no paths.
+
+Checking it outside VEGAS (needs the .NET SDK): compile it together with `check/FixturesStandIns.cs` and run it; it
+prints what each fixture holds and any setting it could not make.
+
 ## Controlled samples that would settle open questions
 
 The questions below need small projects saved by VEGAS itself, each changing

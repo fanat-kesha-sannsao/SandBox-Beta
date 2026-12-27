@@ -3,6 +3,8 @@
  * whose CPU functions these mirror step by step. Each is compiled when it is first used.
  * Positions are frame pixels from the top left, `u_scale` render pixels per frame pixel.
  */
+import { BODIES_040 } from './shaders040.ts';
+
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
@@ -197,6 +199,7 @@ float shapeAt(int shape, vec2 e) {
 }`;
 
 const BODIES: Record<string, string> = {
+  ...BODIES_040,
   tv: MAIN(`
   float r0 = floor(p.y), col = floor(p.x);
   float sy = mod(r0 + u_p[0], H) + 0.5;

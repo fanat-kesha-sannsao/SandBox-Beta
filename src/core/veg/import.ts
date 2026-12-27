@@ -27,11 +27,12 @@ import { EFFECT_INFO, type Effect } from '../effects.ts';
 import { AUDIO_EFFECT_INFO, EVENT_ONLY_AUDIO_FX, isPitchFx, neutralEffect, type AudioEffect } from '../audioEffects.ts';
 import { TRANSITION_INFO } from '../transitions.ts';
 import { mapTransition, progressOf } from './nativeTransitions.ts';
-import { COMPOSITE_LABELS, normalizeCompositing, type CompositeMode } from '../compositing.ts';
+import { COMPOSITE_LABELS, inSpace, normalizeCompositing, type CompositeMode } from '../compositing.ts';
 import { COMPOSITOR_INFO } from '../compositors.ts';
 import { defaultPanState } from '../pancrop.ts';
 import type { VegAudioFx, VegDocument, VegEffect, VegEvent, VegMedia, VegMotion, VegMotionKey, VegPanCrop, VegTrack } from './document.ts';
 import { DEFAULT_GLOW, DEFAULT_SHADOW, IDENTITY_BOX, createHalo, isIdentityBox, type Halo, type HaloKey, type HaloLook, type MotionKey, type TrackMotion } from '../motion.ts';
+import { DEFAULT_DEPTH, IDENTITY_SPACE, anglesOf, quatTurn, type SpaceKey, type SpaceMotion } from '../space.ts';
 import { ENVELOPE_INFO, type EnvelopeKind, type EnvelopePoint, type TrackEnvelope } from '../envelopes.ts';
 import { versionLabel } from './document.ts';
 import { curveInterp } from './curves.ts';
@@ -41,11 +42,13 @@ import { MASTER_MAX_GAIN } from '../master.ts';
 import { DEFAULT_TRACK_AUDIO_FX, audioClassesIn, audioFxName, compositorIdentity, generatorIdentity, videoFxIdentity } from './catalog.ts';
 import { mapGenerator, ownSize } from './generated.ts';
 import { mapCompositor } from './compositorFx.ts';
-import { COMPARED, legacyKind } from './legacyFx.ts';
+import { COMPARED, comparedPlugin, legacyKind } from './legacyFx.ts';
 import { processingCounts, readingOf } from './summary.ts';
 import { MAX_MOTION_KEYS, MAX_NATIVE_DATA, MAX_NATIVE_POINTS, MAX_NATIVE_RECORDS, MAX_NATIVE_TEXT, MAX_RATE, MIN_RATE } from '../projectFile.ts';
 import { MAX_OFX_KEYS } from '../model.ts';
 import { MAX_PITCH, MIN_PITCH } from '../edit.ts';
+import { DEFAULT_PIECES, STRETCH_METHODS, methodOf } from '../stretch.ts';
+import { readStretch } from './nativeStretch.ts';
 import { audioFxKind, mapAudioFx, mapVideoFx, type MapNote, type NativeFx, type NativeParamKey, type NativeValue } from './nativeFx.ts';
 
 export type CompatStatus = 'verified' | 'implemented' | 'partial' | 'inferred' | 'preserved' | 'unsupported' | 'unreadable';
@@ -182,6 +185,8 @@ const COMPOSITE: Record<number, { mode: CompositeMode; inferred: boolean }> = {
   1: { mode: 'add', inferred: false },
   2: { mode: 'subtract', inferred: true },
   3: { mode: 'multiply', inferred: true },
+  // As BananaV read it from a project VEGAS saved (0.4.0); none here has it.
+  12: { mode: 'source-alpha-3d', inferred: true },
 };
 
 class Report {
@@ -300,7 +305,7 @@ function mapEffect(ctx: Context, fx: VegEffect, ident: ReturnType<typeof videoFx
   noteAll(ctx, notes, where);
   // An effect whose parameters have names SandBox cannot place is kept like any other; a record that does not fit its layout is unreadable.
   if (!e) return { e, mark: notes.some((n) => n.code === 'fx-names-unknown') ? {} : { read: 'unread' } };
-  const inferred = ident.source === 'inferred' || (e.kind === 'deform-2' ? !!e.anim : fx.layout !== 'ofx' && !!legacyKind(fx.plugin) && !COMPARED.has(e.kind));
+  const inferred = ident.source === 'inferred' || (e.kind === 'deform-2' ? !!e.anim : fx.layout !== 'ofx' && !!legacyKind(fx.plugin) && !comparedPlugin(fx.plugin, e.kind));
   const read = readingOf(notes, inferred);
   return { e, mark: { mapped: e.id, ...(read ? { read } : {}) } };
 }
@@ -324,7 +329,7 @@ function reportMapped(ctx: Context, ident: ReturnType<typeof videoFxIdentity>, f
     if (e.anim) ctx.report.add('deform-animated', 'inferred', 'processing', 'Deform keyframes: times, curves and every setting read and followed (a VEGAS render of a moving shape was not available to compare)', where, native);
   } else if (ident.source === 'inferred') ctx.report.add(scope === 'event' ? 'fx-inferred' : code, 'inferred', 'processing', `${prefix}${ident.name} applied as SandBox's ${name} (identity inferred: ${ident.evidence})`, where, native);
   else if (fx.layout !== 'ofx' && legacyKind(fx.plugin)) {
-    const seen = COMPARED.has(e.kind);
+    const seen = comparedPlugin(fx.plugin, e.kind);
     ctx.report.add(scope === 'event' ? 'fx-legacy-read' : code, seen ? 'implemented' : 'inferred', 'processing', `${prefix}${ident.name} applied as SandBox's ${name}, its settings read from the record: ${ident.evidence}; ${seen ? 'compared with the owner\'s VEGAS renders of other events' : 'not compared with VEGAS renders'}`, where, native);
   }
   else ctx.report.add(code, 'implemented', 'processing', `${prefix}${ident.name} (SandBox's own version; ${COMPARED.has(e.kind) ? 'compared with the owner\'s VEGAS renders' : 'VEGAS parity not yet compared'})`, where, native);
@@ -375,6 +380,7 @@ function mapPanCrop(ctx: Context, pc: VegPanCrop | undefined, keepAspect: boolea
   const off = pc && !pc.fill ? { fill: false as const } : {};
   if (off.fill === false) ctx.report.add('pan-no-fill', 'implemented', 'processing', 'Pan/Crop with "Stretch to fill frame" off: the picture stays where it is and the box crops it (as the manual describes and BananaV measured it; not compared with a render here)', where);
   if (!pc || !pc.keys.length) return { keepAspect, ...off, keys: [{ time: base, interp: 'linear', ...defaultPanState(src, ctx.frame) }] };
+  if (off.fill === false && pc.keys.some((k) => k.width < 0 || k.height < 0)) ctx.report.add('pan-no-fill-flip', 'inferred', 'processing', 'Pan/Crop flips with "Stretch to fill frame" off: what the box shows is mirrored in place. No VEGAS render of this combination has been compared, and VEGAS may show it unmirrored', where);
   const keys: PanKey[] = [];
   const turning = pc.keys.some((k) => k.angle !== pc.keys[0].angle);
   let signs = '';
@@ -634,6 +640,8 @@ function mapEvent(ctx: Context, v: VegEvent, type: 'video' | 'audio', trackIndex
       else ctx.report.add('channels-unknown', 'unsupported', 'processing', 'An unknown event channel setting was played as Both', where, { native: `channels ${v.audio.channels}` });
     }
     if (v.audio && v.audio.flags & 1 && v.audio.structSize >= 0x1c) noteOn(e, 'invert-phase?');
+    // How VEGAS stretches it (0.4.0), as the SandBox method that stands for that; the native words stay in `native.sound`.
+    if (v.audio) stretchFromNative(ctx, e, v.audio, where);
     // Audio Event FX: the plug-ins SandBox has become the event's chain, in order; every plug-in is kept as a record.
     const chainFx: AudioEffect[] = [];
     v.audioFx.forEach((a, i) => {
@@ -652,7 +660,7 @@ function mapEvent(ctx: Context, v: VegEvent, type: 'video' | 'audio', trackIndex
       if (chainFx.length < v.audioFx.length) ctx.report.add('audio-event-fx-gaps', 'partial', 'processing', 'Some Audio Event FX chains mix plug-ins SandBox has with ones it does not: the ones it has run in their order, the others are skipped', where);
     }
     if (v.audioFxUnread) ctx.report.add('audio-event-fx-unread', 'unreadable', 'binary', 'An Audio Event FX chain could not be read', where);
-    if (retime?.rate && retime.rate !== 1) ctx.report.add('rate-audio-method', v.audio?.method === 2 ? 'implemented' : 'inferred', 'processing', v.audio?.method === 2 ? 'Rated audio keeps its pitch, as it does in VEGAS\'s render of such events; the stretch is SandBox\'s own, so it does not sound quite the same' : 'Rated audio keeps its pitch (VEGAS\'s stretch method field read as a pitch-preserving method; not compared with a render)', where, { native: `method ${v.audio?.method}` });
+    if (retime?.rate && retime.rate !== 1 && methodOf(e) !== 'none') ctx.report.add('rate-audio-method', v.audio?.method === 2 ? 'implemented' : 'inferred', 'processing', v.audio?.method === 2 ? 'Rated audio keeps its pitch, as it does in VEGAS\'s render of such events; the stretch is SandBox\'s own, so it does not sound quite the same' : 'Rated audio keeps its pitch (VEGAS\'s stretch method field read as a pitch-preserving method; not compared with a render)', where, { native: `method ${v.audio?.method}` });
     if (records.length) e.native = { ...e.native!, records: records.slice(0, MAX_NATIVE_RECORDS) };
     return e;
   }
@@ -825,6 +833,24 @@ function settingsOf(doc: VegDocument, report: Report): ProjectSettings {
   return out;
 }
 
+/** Gives an imported audio event the stretch method its record names (`nativeStretch.ts`), and says what that is. */
+function stretchFromNative(ctx: Context, e: AudioEvent, a: NonNullable<VegEvent['audio']>, where: CompatLocation): void {
+  const got = readStretch({ method: a.method, flags: a.flags, ...(a.lockToStretch !== undefined ? { lock: a.lockToStretch } : {}), ...(a.rest && /[1-9a-f]/.test(a.rest) ? { rest: a.rest } : {}) });
+  if (got.settings) e.stretch = got.settings;
+  if (e.native?.sound) e.native.sound.read = true;
+  const used = STRETCH_METHODS.find((m) => m.value === methodOf(e))!.label.replace(/ \(.*/, '');
+  const mode = e.stretch?.method === 'pieces' ? ` ${(e.stretch.mode ?? DEFAULT_PIECES).toUpperCase()}` : '';
+  const native = `${got.name} (method ${a.method}${a.rest ? `, ${a.rest}` : ''})`;
+  // Nothing is stretched at the normal speed without a pitch: the method only matters once that changes.
+  const idle = (e.rate ?? 1) === 1 && !e.pitch ? ', on events that are neither faster nor transposed' : '';
+  if (got.match === 'unknown') ctx.report.add(`stretch-method-unknown-${a.method}${idle ? '-idle' : ''}`, idle || a.method === 2 || a.method === 3 ? 'inferred' : 'partial', 'processing', `Time stretch ${got.name} is played with SandBox's ${used}: ${got.note}${idle}`, where, { native });
+  else if (got.match === 'same') ctx.report.add(idle ? 'stretch-none-idle' : 'stretch-none', 'implemented', 'processing', `Time stretch None: the pitch follows the speed and the event's own pitch does nothing, as in VEGAS${idle}`, where, { native });
+  else ctx.report.add(`stretch-method${idle ? '-idle' : ''}-${got.name}`, 'inferred', 'processing', `Time stretch ${got.name} is played with SandBox's ${used}${mode}, its own processing for the same purpose${got.name.startsWith('Classic') ? '' : ' (not zplane\'s élastique)'}${got.note ? `; ${got.note}` : ''}${idle}`, where, { native });
+}
+
+/** The Parent Composite Mode of the corpus's one parent, whose compositor is a plug-in in its second list of Track FX (CoolVEGReplace): that plug-in is read there. */
+const CUSTOM_PARENT = 1000;
+
 /** The chunk class of Track Motion records (kept on the track as a native record). */
 const NATIVE_MOTION = 'CD6915D8-117A-45D6-8CCD-BE37A6C3BC9D';
 
@@ -834,9 +860,8 @@ const NATIVE_MOTION = 'CD6915D8-117A-45D6-8CCD-BE37A6C3BC9D';
  * are half extents; angles are radians (the 2D angle is the third
  * component). These units and directions come from the file layout and
  * BananaV's notes and are not yet compared with VEGAS renders: the report
- * says so. Values SandBox does not interpret (depth, the 3D angles, the
- * vector at 0x90) are reported when they differ from what a 2D motion holds,
- * and the whole record stays kept on the track.
+ * says so. Depth and the 3D angles are read by `spaceFromNative` (0.4.0); the
+ * whole record stays kept on the track.
  */
 function motionFromNative(ctx: Context, vm: VegMotion, index: number, label: string): TrackMotion | null {
   const a = Number.isFinite(vm.aspect) && vm.aspect > 1e-6 ? vm.aspect : ctx.frame[0] / ctx.frame[1];
@@ -844,12 +869,10 @@ function motionFromNative(ctx: Context, vm: VegMotion, index: number, label: str
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, fin(v)));
   const deg = (r: number) => clamp((fin(r) * 180) / Math.PI, -1e6, 1e6);
   const where = { track: index };
-  let others = false;
   const timeOf = (k: VegMotionKey) => Math.max(0, unitsToTicks(k.time));
   const dedupe = <K extends { time: Ticks }>(keys: K[]) => keys.sort((x, y) => x.time - y.time).filter((k, i, all) => i === 0 || k.time !== all[i - 1].time);
   const [moves = [], shadows = [], glows = []] = vm.lists;
   const keys: MotionKey[] = dedupe(moves.map((k): MotionKey => {
-    if (Math.abs(fin(k.rotation[0])) > 1e-9 || Math.abs(fin(k.rotation[1])) > 1e-9 || Math.abs(fin(k.position[2])) > 1e-9 || Math.abs(fin(k.extra[0], 1) - 1) > 1e-9 || k.extra.slice(1, 3).some((v) => Math.abs(fin(v)) > 1e-9)) others = true;
     const key: MotionKey = {
       time: timeOf(k), interp: nativeInterp(k.curve),
       x: clamp(k.position[0] / (2 * a), -1e4, 1e4), y: clamp(k.position[1] / 2, -1e4, 1e4),
@@ -888,9 +911,60 @@ function motionFromNative(ctx: Context, vm: VegMotion, index: number, label: str
   const hard = [shadowOn ? shadows : [], glowOn ? glows : []].flat().some((k) => (k.intensity ?? 0) !== 0);
   if (shadowOn || glowOn) ctx.report.add('track-motion-halo', hard ? 'inferred' : 'implemented', 'processing', `2D Shadow and 2D Glow carried over: offset, scale, color, blur and intensity (compared with the owner's VEGAS render of scan: an opaque shape with a Gaussian edge, on what is below before the track's own compositing${hard ? '; an Intensity above 0 was not in it' : ''})`, where, { native: [shadowOn ? '2D Shadow' : '', glowOn ? '2D Glow' : ''].filter(Boolean).join(', ') });
   if (keys.some((k) => k.smoothness)) ctx.report.add('track-motion-smoothness', 'partial', 'processing', `${label} smoothness is kept but not applied (motion follows the keyframe curves)`, where);
-  if (others) ctx.report.add('track-motion-3d', 'partial', 'processing', `${label} values SandBox does not interpret (depth, 3D angles or orientation) are kept, not applied`, where);
   if (vm.flags & ~0x19) ctx.report.add('track-motion-flags', 'preserved', 'structure', `${label} switches SandBox does not interpret were kept`, where, { native: `0x${vm.flags.toString(16)}` });
   return m;
+}
+
+/**
+ * How a native box stands: the four numbers at 0x90, as (x, y, z) degrees of `rotation34`. At rest they are
+ * (1, 0, 0, 0), which is both the quaternion of no turn (w first) and an axis with no angle; which of the two
+ * the others are shows in their length. No file here holds others. Null: neither.
+ */
+export function orientationOf(v: readonly number[]): [number, number, number] | null {
+  const [a, b, c, d] = v;
+  if (!v.slice(0, 4).every(Number.isFinite)) return null;
+  const long = (n: number[]) => Math.abs(Math.hypot(...n) - 1) < 1e-4;
+  // The turn is by the right hand with z toward the viewer; `quatTurn` takes this space's axes, whose z points away.
+  if (long([a, b, c, d])) return anglesOf(quatTurn([a, -b, -c, d]));
+  if (long([a, b, c])) { const [s, k] = [Math.sin(d / 2), Math.cos(d / 2)]; return anglesOf(quatTurn([k, -a * s, -b * s, c * s])); }
+  return null;
+}
+
+/** Whether a native motion holds anything only 3D Source Alpha shows. */
+const holdsSpace = (vm: VegMotion): boolean => (vm.lists[0] ?? []).some((k) => [k.rotation[0], k.rotation[1], k.position[2], k.pivot[2], k.scale[2] - DEFAULT_DEPTH, k.extra[0] - 1, k.extra[1], k.extra[2], k.extra[3]].some((v) => Number.isFinite(v) && Math.abs(v) > 1e-9));
+
+/**
+ * The same record as a box in space (0.4.0): all three components of its vectors, in the one unit of half
+ * the frame's height (the depth at rest, 0.05, is the 36 VEGAS shows in a frame 720 high). `used`: the
+ * track's mode is 3D Source Alpha; otherwise the box is kept on the track for when it is.
+ */
+function spaceFromNative(ctx: Context, vm: VegMotion, index: number, label: string, used: boolean): SpaceMotion {
+  const a = Number.isFinite(vm.aspect) && vm.aspect > 1e-6 ? vm.aspect : ctx.frame[0] / ctx.frame[1];
+  const at = (v: number, k: number, hi = 1e4) => (Number.isFinite(v) ? Math.min(hi, Math.max(-hi, v * k)) : 0);
+  const deg = (v: number) => at(v, 180 / Math.PI, 1e6);
+  let stands = true;
+  const seen = new Set<Ticks>();
+  const keys = (vm.lists[0] ?? []).map((k): SpaceKey => {
+    const o = orientationOf(k.extra);
+    if (!o) stands = false;
+    const [ox, oy, oz] = o ?? [0, 0, 0];
+    const smooth = Math.min(100, Math.max(0, (Number.isFinite(k.smoothness) ? k.smoothness : 0) * 100));
+    return {
+      time: Math.max(0, unitsToTicks(k.time)), interp: nativeInterp(k.curve),
+      x: at(k.position[0], 1 / (2 * a)), y: at(k.position[1], 0.5), z: at(k.position[2], 0.5),
+      w: at(k.scale[0], 1 / a), h: at(k.scale[1], 1), d: at(k.scale[2], 1),
+      ox, oy, oz, rx: deg(k.rotation[0]), ry: deg(k.rotation[1]), rz: deg(k.rotation[2]),
+      px: at(k.pivot[0], 1 / (2 * a)), py: at(k.pivot[1], 0.5), pz: at(k.pivot[2], 0.5),
+      ...(smooth ? { smoothness: smooth } : {}),
+    };
+  }).sort((x, y) => x.time - y.time).filter((k) => !seen.has(k.time) && !!seen.add(k.time)).slice(0, MAX_MOTION_KEYS);
+  if (!keys.length) keys.push({ time: 0, interp: 'linear', ...IDENTITY_SPACE });
+  const where = { track: index };
+  const native = `${keys.length} key${keys.length === 1 ? '' : 's'}`;
+  if (used) ctx.report.add('track-motion-3d-used', 'inferred', 'processing', `${label} in 3D Source Alpha: position, size, depth, orientation, rotation and its offsets, keyframes and their curves, seen by VEGAS's camera (its angle confirmed twice; the units and the signs of the angles read from the file layout and published settings, the order of the turns SandBox's own; not compared with a VEGAS render)`, where, { native });
+  else ctx.report.add('track-motion-3d-kept', 'preserved', 'processing', `${label}: the file also holds a place in space (depth or 3D angles), which only shows in 3D Source Alpha; it is kept on the track and used when that compositing mode is chosen`, where, { native });
+  if (!stands) ctx.report.add('track-motion-3d-orientation', 'partial', 'processing', `${label}: an orientation SandBox cannot read is left at rest (the record is kept)`, where, { native });
+  return { keys };
 }
 
 /**
@@ -966,7 +1040,7 @@ function mapTrack(ctx: Context, t: VegTrack, index: number): Track | null {
         // 0.2.4: a custom compositor class whose effective mode the VEGAS host reported (catalog.ts).
         track.compositeMode = known.mode;
         records.push({ kind: 'compositor', plugin: t.compositor!, name: known.name, layout: 'track', mapped: known.mode });
-        ctx.report.add('composite-custom-mapped', 'implemented', 'processing', `Custom compositor class composited as ${COMPOSITE_LABELS[known.mode]} (${known.evidence}; SandBox's ${COMPOSITE_LABELS[known.mode]}, not yet compared with VEGAS renders)`, { track: index }, { native: `mode -1, compositor {${t.compositor}}` });
+        ctx.report.add('composite-custom-mapped', 'implemented', 'processing', `Custom compositor class composited as ${COMPOSITE_LABELS[known.mode]} (${known.evidence})`, { track: index }, { native: `mode -1, compositor {${t.compositor}}` });
       } else if (known?.compositor) {
         // 0.2.4: a known compositor whose settings SandBox cannot read: identified, kept, not applied.
         records.push({ kind: 'compositor', plugin: t.compositor!, name: known.name, layout: 'track' });
@@ -981,6 +1055,12 @@ function mapTrack(ctx: Context, t: VegTrack, index: number): Track | null {
         ctx.report.add('composite-custom', 'unsupported', 'processing', 'Custom track compositing by a compositor plug-in SandBox cannot identify (the file names its class and stores no settings for it): Source Alpha is used, the class is kept', { track: index }, { native: `mode -1, compositor {${t.compositor}}` });
       } else ctx.report.add('composite-unknown', 'unsupported', 'processing', 'Track compositing modes SandBox could not identify use Source Alpha', { track: index }, { native: `mode ${t.compositeMode === 0xffffffff ? -1 : t.compositeMode}` });
     }
+    // The second mode of the block is the Parent Composite Mode by its place and its form (0.4.0): it follows the first, with a level and a class of its own.
+    const group = t.parentMode === undefined ? undefined : COMPOSITE[t.parentMode];
+    if (group && group.mode !== 'source-alpha') {
+      track.parentMode = group.mode;
+      ctx.report.add('parent-mode', 'inferred', 'processing', `Parent Composite Mode read as ${COMPOSITE_LABELS[group.mode]} (its place in the record is inferred)`, { track: index }, { native: `mode ${t.parentMode}` });
+    } else if (t.parentMode !== undefined && !group && t.parentMode !== CUSTOM_PARENT) ctx.report.add('parent-mode-unknown', 'unsupported', 'processing', 'Parent Composite Modes SandBox could not identify use Source Alpha', { track: index }, { native: `mode ${t.parentMode | 0}` });
     if (t.compositeLevel !== undefined) track.volume = t.compositeLevel;
     if (t.compositeDepth) track.compositeDepth = t.compositeDepth;
     // Positions count the Composite point between the two lists, as an event's count Pan/Crop.
@@ -1027,6 +1107,8 @@ function mapTrack(ctx: Context, t: VegTrack, index: number): Track | null {
       const m = vm.exact ? motionFromNative(ctx, vm, index, label) : null;
       if (m) {
         if (parent) track.parentMotion = m; else track.motion = m;
+        const used = inSpace(parent ? track.parentMode : track.compositeMode);
+        if (used || holdsSpace(vm)) track[parent ? 'parentMotion3d' : 'motion3d'] = spaceFromNative(ctx, vm, index, label, used);
         records.push({ kind: 'track-motion', plugin: NATIVE_MOTION, name: label, layout: parent ? 'parent-motion' : 'motion', ...(kept ? { data } : {}), mapped: parent ? 'parentMotion' : 'motion' });
       } else {
         records.push({ kind: 'track-motion', plugin: NATIVE_MOTION, name: label, layout: parent ? 'parent-motion' : 'motion', ...(kept ? { data } : {}) });

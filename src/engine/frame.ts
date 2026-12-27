@@ -22,12 +22,14 @@ import type { Params } from '../core/params.ts';
 import { adjustedSource, panAt, placement, scaledState } from '../core/pancrop.ts';
 import { maskAt } from '../core/mask.ts';
 import { motionAt } from '../core/motion.ts';
+import { inSpace } from '../core/compositing.ts';
+import { IDENTITY_SPACE, spaceAt } from '../core/space.ts';
 import { TICKS_PER_SECOND } from '../core/time.ts';
 import { chainOf, trackLevelAt, videoTree, type TrackLayers, type VideoLayer } from '../core/timeline.ts';
 import { formatTimecode, frameAt, frameStart, nominalFrameTicks, rateToFps, ticksToSeconds, type Rate, type Ticks } from '../core/time.ts';
 import { SUPERSEDED, newFrameBatch, type FrameProvider } from '../media/frames.ts';
 import type { MediaLibrary } from '../media/library.ts';
-import type { Generated, LayerInput, TrackInput } from '../render/compositor.ts';
+import type { RawPixels, Generated, LayerInput, TrackInput } from '../render/compositor.ts';
 import { drawCredits, rasterizeText, textKey } from '../render/text.ts';
 import { STOP, noiseNumbers } from '../core/generators027.ts';
 import { shownChain } from '../core/missingPlugins.ts';
@@ -59,6 +61,18 @@ export function generatedUniforms(kind: GeneratedSource['generator'], q: Params,
     default:
       return { kind: 0, c1: v('color') as Color, c2: [0, 0, 0, 0], a: [0, 0, 0, 0], b: [0, 0, 0, 0] };
   }
+}
+
+/**
+ * The bytes of a picture with alpha that SandBox decoded (0.4.0). As a VideoFrame its colors would go through the
+ * browser's own premultiplying on their way to the GPU, which loses them where there is little alpha, and Firefox
+ * leaves it out. Null for the formats browsers decode to; those take that way.
+ */
+async function rawPixels(s: VideoSample): Promise<RawPixels | null> {
+  if (s.format !== 'RGBA') return null;
+  const pixels = new Uint8Array(s.allocationSize());
+  await s.copyTo(pixels);
+  return { pixels, width: s.codedWidth, height: s.codedHeight };
 }
 
 export type FetchMode = 'exact' | 'sequential';
@@ -157,8 +171,9 @@ export async function buildFrame(p: Project, t: Ticks, library: MediaLibrary, fr
     // Media identity is part of the texture version, so relinked media never shows an old upload.
     const generation = library.generation(asset.id);
     if (media.image) {
-      const image = media.image;
-      return { ...base, key: `img:${asset.id}`, version: `g${generation}`, orientation: 0, source: () => image };
+      const matte = asset.alpha === 'premultiplied' || asset.alpha === 'ignore' ? asset.alpha : undefined;
+      const image = (matte && (await library.rawImage(asset.id))) || media.image;
+      return { ...base, key: `img:${asset.id}`, version: `g${generation}${matte ?? ''}`, orientation: 0, source: () => image, ...(matte ? { matte } : {}) };
     }
     if (!media.video) {
       if (strict) throw new RenderError(`${name}: this browser cannot decode its video (needed at ${at()}).`);
@@ -184,13 +199,19 @@ export async function buildFrame(p: Project, t: Ticks, library: MediaLibrary, fr
     }
     owned.push(sample);
     const s = sample;
+    const reading = asset.alpha ?? (media.premultiplied ? 'premultiplied' : 'straight');
+    const matte = reading === 'straight' ? undefined : reading;
+    const clear = !!matte || !!media.alpha;
+    const raw = clear && (await rawPixels(s));
     const input: LayerInput = {
       ...base,
       key: `ev:${e.id}${lane}`,
-      version: `${asset.id}#${generation}@${s.timestamp}`,
+      version: `${asset.id}#${generation}@${s.timestamp}${matte ?? ''}`,
+      ...(matte ? { matte } : {}),
       orientation: asset.video?.rotation ?? 0,
       ...(p.settings.videoLevels === 'studio' ? { studio: true } : {}),
       source: () => {
+        if (raw) return raw;
         const vf = s.toVideoFrame();
         owned.push(vf);
         return vf;
@@ -217,11 +238,12 @@ export async function buildFrame(p: Project, t: Ticks, library: MediaLibrary, fr
       } catch { next = null; }
       if (next) {
         owned.push(next);
+        const rawNext = clear && (await rawPixels(next));
         const gap = next.timestamp - s.timestamp;
         const w = gap > EPS ? (seconds - s.timestamp) / gap : 0;
         if (w > 0 && w < 1) {
           const n = next;
-          input.next = { key: `evb:${e.id}`, version: `${asset.id}#${generation}@${n.timestamp}`, weight: w, source: () => { const vf = n.toVideoFrame(); owned.push(vf); return vf; } };
+          input.next = { key: `evb:${e.id}`, version: `${asset.id}#${generation}@${n.timestamp}${matte ?? ''}`, weight: w, source: () => { if (rawNext) return rawNext; const vf = n.toVideoFrame(); owned.push(vf); return vf; } };
         }
       }
     }
@@ -282,10 +304,13 @@ export async function buildFrame(p: Project, t: Ticks, library: MediaLibrary, fr
     if (track.videoEffects?.length) out.effects = track.videoEffects.map((fx) => effectAt(fx, t, clock(t, t)));
     if (track.postEffects?.length) out.after = track.postEffects.map((fx) => effectAt(fx, t, clock(t, t)));
     // Track and Parent Motion too; neutral motion is left out (the direct path stays).
-    const motion = motionAt(track.motion, t);
-    if (motion) out.motion = motion;
-    const parent = kids.length ? motionAt(track.parentMotion, t) : null;
-    if (parent) out.parentMotion = parent;
+    // In 3D Source Alpha the box in space takes the place of the 2D motion, which is kept but not used.
+    if (inSpace(out.mode) && !out.compositor) out.space = track.motion3d ? spaceAt(track.motion3d, t) : IDENTITY_SPACE;
+    else { const motion = motionAt(track.motion, t); if (motion) out.motion = motion; }
+    if (kids.length) {
+      if (inSpace(out.parentMode)) out.parentSpace = track.parentMotion3d ? spaceAt(track.parentMotion3d, t) : IDENTITY_SPACE;
+      else { const parent = motionAt(track.parentMotion, t); if (parent) out.parentMotion = parent; }
+    }
     return out;
   };
 

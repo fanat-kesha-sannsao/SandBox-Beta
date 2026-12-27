@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyImage, createEffect, effectAt, EFFECT_SINCE, isRetired, upgradeEffect, type Effect, type Picture } from '../src/core/effects.ts';
 import { CLOCK_KINDS, KINDS_026, REVISED_026, linked026, meshAtRest, remesh } from '../src/core/effects026Info.ts';
+import { KINDS_040 } from '../src/core/effects040Info.ts';
 import { RUNS_026, apply026, flickerFrames, plan026, timecodeText } from '../src/core/effects026.ts';
 import { SHADERS_026 } from '../src/render/shaders026.ts';
 import { componentById, componentsOf } from '../src/core/components.ts';
@@ -60,7 +61,7 @@ test('Every 0.2.6 effect: an identity, a place in the catalogue, presets in rang
     assert.throws(() => parseProjectFile(JSON.stringify(old)), /kind/, `${kind} is not in format 11`);
   }
   // 0.2.7 adds Scene Rotation and Dual Fish Eye Stitching (`effects027.test.ts`).
-  assert.equal(componentsOf('video-fx').length, 74);
+  assert.equal(componentsOf('video-fx').length, 83, 'nine more since 0.4.0');
 });
 
 test('Corrected effects replace the older ones on request only, keeping what they were', () => {
@@ -94,7 +95,7 @@ test('TV Simulator follows the event\'s clock: Vertical sync rolls whole lines, 
   const draw = (t: number) => applyImage(src, effectAt(noisy, 0, clock(t)));
   assert.equal(worst(draw(0.4), draw(0.4)), 0);
   assert.ok(worst(draw(0.4), draw(0.5)) > 0.01);
-  for (const k of CLOCK_KINDS) assert.ok(KINDS_026.includes(k as never), k);
+  for (const k of CLOCK_KINDS) assert.ok(KINDS_026.includes(k as never) || (KINDS_040 as readonly string[]).includes(k), k);
 });
 
 test('Look-up tables: .cube files are read, bounded and refused with a reason; values survive their text form', () => {

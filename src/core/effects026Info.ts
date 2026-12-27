@@ -15,6 +15,7 @@ import type { ParamDef, Params } from './params.ts';
 import { INFO_024, type Info024 } from './effects024Info.ts';
 import { amountFor, neutralOf, temperatureOf, yuv } from './colorMath026.ts';
 import { SATURATION_MAX } from './secondary.ts';
+import { CLOCK_KINDS_040, INFO_040, isKind040, type Kind040 } from './effects040Info.ts';
 
 export const KINDS_026 = [
   'tv-simulator-3', 'levels-2', 'color-corrector-2', 'chroma-keyer-2', 'sharpen-2', 'newsprint-2', 'film-effects-2',
@@ -28,11 +29,11 @@ export const KINDS_026 = [
 export const VIDEO_KINDS_027 = ['scene-rotation', 'stitching'] as const;
 /** 0.3.3's, drawn the same way (format 15): VEGAS's Color Corrector (Secondary). */
 export const VIDEO_KINDS_033 = ['color-corrector-secondary-2'] as const;
-export type Kind026 = (typeof KINDS_026)[number] | (typeof VIDEO_KINDS_027)[number] | (typeof VIDEO_KINDS_033)[number];
-export const isKind026 = (k: string): k is Kind026 => (KINDS_026 as readonly string[]).includes(k) || (VIDEO_KINDS_027 as readonly string[]).includes(k) || (VIDEO_KINDS_033 as readonly string[]).includes(k);
+export type Kind026 = (typeof KINDS_026)[number] | (typeof VIDEO_KINDS_027)[number] | (typeof VIDEO_KINDS_033)[number] | Kind040;
+export const isKind026 = (k: string): k is Kind026 => (KINDS_026 as readonly string[]).includes(k) || (VIDEO_KINDS_027 as readonly string[]).includes(k) || (VIDEO_KINDS_033 as readonly string[]).includes(k) || isKind040(k);
 
 /** Effects whose picture changes by itself: they get the seconds since their event's start, the ruler's time and the frame rate. */
-export const CLOCK_KINDS: readonly string[] = ['tv-simulator-3', 'film-effects-2', 'add-noise', 'film-grain', 'timecode', 'flicker-control'];
+export const CLOCK_KINDS: readonly string[] = ['tv-simulator-3', 'film-effects-2', 'add-noise', 'film-grain', 'timecode', 'flicker-control', ...CLOCK_KINDS_040];
 
 /** Old kind → the kind that replaced it in 0.2.6. The old one still renders the projects that have it. */
 export const REVISED_026: Readonly<Record<string, Kind026>> = {
@@ -137,6 +138,8 @@ const LIKE_VEGAS_LEVELS: ParamDef[] = [
 const DRAG_AID = 'It only says how the mesh follows a point you drag; the picture has nothing of it';
 
 export const INFO_026: Record<Kind026, Info024> = {
+  // 0.4.0's, drawn the same way (format 17): `effects040Info.ts`.
+  ...INFO_040,
   'tv-simulator-3': {
     name: 'TV Simulator',
     params: [

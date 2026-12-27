@@ -23,6 +23,7 @@ import type { Params } from '../../src/core/params.ts';
 import { lutValue } from '../../src/core/lut.ts';
 import { meshAtRest } from '../../src/core/effects026Info.ts';
 import { VIDEO_026 } from '../../src/core/components026.ts';
+import { IDENTITY34, IDENTITY_SPACE, mul34, orderPlanes, seenPlane, spaceMatrix, spacePixel, type Mat34, type SpaceBox } from '../../src/core/space.ts';
 import { apply, boxMatrix, compose, DEFAULT_GLOW, DEFAULT_SHADOW, haloMatrix, haloSigma, IDENTITY_BOX, invert, type Affine, type HaloLook, type MotionAt, type MotionBox } from '../../src/core/motion.ts';
 
 const W = 96;
@@ -285,6 +286,19 @@ const q026: [string, Effect[], number?][] = [
   ['Lens Correction: the grid', [fx('lens-correction', { k2: 0.2, show: true })], 12],
   ['Tiny Planet', [fx('tiny-planet', { longitude: 40, latitude: 20, z: 15 })], 8],
   ['Tiny Planet: the horizon', [fx('tiny-planet', { latitude: 90 })], 8],
+  // 0.4.0.
+  ['Film Look: color alone', [fx('film-look', { filter: [0.64, 0.47, 1, 1], filterAmount: 1, saturation: 0.3, exposure: 2.4, lift: 0.08, contrast: 1.3, tint: [0, 0.5, 1, 1], tintAmount: 0.9, grain: 0, scratches: 0, weave: 0 })]],
+  ['Film Look: grain, scratches, dust and a moving gate', [clocked(fx('film-look', { grain: 0.8, scratches: 20, scratchStrength: 1, dust: 1, flicker: 1, weave: 3 }), 0.5)], 8],
+  ['Zoom Blur: toward the corner, 65 %', [fx('zoom-blur', { center: [0, 0.1], amount: 0.7, blend: 0.65 })], 8],
+  ['Zoom Blur: outward', [fx('zoom-blur', { amount: -0.5 })], 8],
+  ['Spin Blur', [fx('spin-blur', { center: [0.4, 0.6], angle: 70, blend: 0.9 })], 8],
+  ['Motion Blur', [fx('motion-blur', { angle: 35, length: 0.3 })], 8],
+  ['Dream Glow', [fx('dream-glow', { color: [1, 0.7, 0.3, 1], softness: 0.7, amount: 1.4 })]],
+  ['Warp: blue and red, smooth', [fx('warp', { amountX: -0.15, neutralX: 0.25, amountY: 0.1, neutralY: 0.7, smoothness: 0.4 })], 12],
+  ['Warp: brightness and green, as they are', [fx('warp', { sourceX: 'luma', sourceY: 'green', smoothness: 0 })], 12],
+  ['Ripple', [clocked(fx('ripple', { amount: 0.1, length: 0.3 }), 0.5)], 8],
+  ['Earthquake', [clocked(fx('earthquake', { horizontal: 1, vertical: 1, turn: 8 }), 0.5)], 8],
+  ['Shear Energy', [clocked(fx('shear-energy', { across: 0.8, down: 0.7, size: 0.15 }), 0.55)], 8],
   // 0.2.7.
   ['Scene Rotation', [fx('scene-rotation', { xAngle: 20, yAngle: -35, zAngle: 10 })], 8],
   ['Scene Rotation: side by side', [fx('scene-rotation', { yAngle: 90, stereo: 'side-by-side' })], 8],
@@ -714,6 +728,63 @@ function checkGroup(): { max: number; mean: number } {
   }, W, H);
 }
 rows.push(row('Compositing: parent group (child Screen, parent Multiply, group Overlay)', checkGroup()));
+
+// 3D Source Alpha (0.4.0): the compositor's scenes against `spacePixel`, over C. Each case says which planes
+// the tracks should come to, bottom first, and where a 2D track keeps two scenes apart.
+{
+  const F: [number, number] = [W, H];
+  const at3 = (b: Partial<SpaceBox>): SpaceBox => ({ ...IDENTITY_SPACE, ...b });
+  const M = (...b: Partial<SpaceBox>[]) => b.map((x) => spaceMatrix(at3(x), F)).reduce((m, n) => mul34(m, n), IDENTITY34);
+  type Pic = 'src' | 'S' | 'C';
+  const images = { src: srcImg, S: imgS, C: imgC };
+  const bitmaps = { src: bitmap, S: bitmapS, C: bitmapC };
+  const flat = (p: Pic, extra: Partial<TrackInput> = {}): TrackInput => ({ opacity: 1, layers: [{ ...layerOf(p, bitmaps[p]), key: `${p}` }], ...extra });
+  const deep = (p: Pic, b: Partial<SpaceBox>, opacity = 1): TrackInput => flat(p, { mode: 'source-alpha-3d', space: at3(b), opacity });
+  type Scene = { m: Mat34; pic: Pic | ((x: number, y: number) => RGBA); alpha?: number }[];
+  const checkScene = (tracks: TrackInput[], scenes: (Scene | Pic)[], scale = 1): { max: number; mean: number } => {
+    compositor.render([flat('C'), ...tracks], F, scale);
+    const steps = scenes.map((sc) => {
+      if (typeof sc === 'string') return sc;
+      const planes = sc.flatMap((q) => { const v = seenPlane(q.m, F); return v ? [{ ...q, v }] : []; });
+      const { seen } = orderPlanes(planes.map((q) => q.v), F);
+      return { planes, seen };
+    });
+    return compare((x, y) => {
+      let acc = compositePixel('source-alpha', px(imgC, x, y), BLACK);
+      for (const st of steps) {
+        const top = typeof st === 'string' ? px(images[st], x, y)
+          : (spacePixel(st.seen, st.planes.map((q) => q.alpha ?? 1), x, y, scale, F, (i, u, v) => { const q = st.planes[i].pic; return typeof q === 'function' ? q(u, v) : bilinear(images[q], u, v); }) as RGBA);
+        acc = compositePixel('source-alpha', top, acc);
+      }
+      return acc;
+    }, W, H);
+  };
+  const a: Partial<SpaceBox> = { ry: 35, w: 0.9 };
+  const b: Partial<SpaceBox> = { ry: -40, rx: 15, h: 0.9 };
+  rows.push(
+    row('3D: at rest it is the picture', checkScene([deep('S', {})], [[{ m: IDENTITY34, pic: 'S' }]]), 1),
+    row('3D: turned about all axes, moved, sized', checkScene([deep('S', { rx: 30, ry: -40, rz: 12, x: 0.1, z: 0.1, w: 0.8, h: -0.7, ox: 20, px: 0.3 })], [[{ m: M({ rx: 30, ry: -40, rz: 12, x: 0.1, z: 0.1, w: 0.8, h: -0.7, ox: 20, px: 0.3 }), pic: 'S' }]])),
+    row('3D: far away, drawn small', checkScene([deep('src', { z: 4, w: 2 })], [[{ m: M({ z: 4, w: 2 }), pic: 'src' }]])),
+    row('3D: through the camera', checkScene([deep('src', { rx: 78, h: 5 }, 0.7)], [[{ m: M({ rx: 78, h: 5 }), pic: 'src', alpha: 0.7 }]]), 10),
+    row('3D: two planes cut through each other', checkScene([deep('src', a), deep('S', b, 0.8)], [[{ m: M(a), pic: 'src' }, { m: M(b), pic: 'S', alpha: 0.8 }]])),
+    row('3D: the nearer track lower in the list', checkScene([deep('src', { z: -0.2 }), deep('S', { z: 0.3 })], [[{ m: M({ z: -0.2 }), pic: 'src' }, { m: M({ z: 0.3 }), pic: 'S' }]])),
+    row('3D: a 2D track between them keeps them apart', checkScene([deep('src', a), flat('S'), deep('src', b, 0.6)], [[{ m: M(a), pic: 'src' }], 'S', [{ m: M(b), pic: 'src', alpha: 0.6 }]])),
+    row('3D: a group in space meets a track outside it, its 2D child at depth 0', checkScene(
+      [{ ...deep('src', a), children: [deep('S', b, 0.7), flat('S')], parentMode: 'source-alpha-3d', parentSpace: at3({ rx: 25, w: 0.8, h: 0.8, z: 0.05 }) }, deep('src', { rx: -30 }, 0.5)],
+      [[{ m: M({ rx: 25, w: 0.8, h: 0.8, z: 0.05 }, b), pic: 'S', alpha: 0.7 }, { m: M({ rx: 25, w: 0.8, h: 0.8, z: 0.05 }), pic: 'S' }, { m: M({ rx: 25, w: 0.8, h: 0.8, z: 0.05 }, a), pic: 'src' }, { m: M({ rx: -30 }), pic: 'src', alpha: 0.5 }]])),
+    row('3D: a group whose child needs what is below it is one picture in space', checkScene(
+      [{ ...flat('S'), mode: 'multiply', children: [flat('src')], parentMode: 'source-alpha-3d', parentSpace: at3({ ry: 30 }) }],
+      [[{ m: M({ ry: 30 }), pic: (u, v) => { const [x0, y0] = [Math.max(0.5, Math.min(W - 0.5, u)), Math.max(0.5, Math.min(H - 0.5, v))]; const g = (i: number, j: number) => compositePixel('multiply', texel(imgS, i, j), texel(srcImg, i, j)); const [i, j] = [Math.floor(x0 - 0.5), Math.floor(y0 - 0.5)]; const [fu, fv] = [x0 - 0.5 - i, y0 - 0.5 - j]; const c = (di: number, dj: number) => g(Math.min(W - 1, i + di), Math.min(H - 1, j + dj)); return [0, 1, 2, 3].map((k) => (c(0, 0)[k] * (1 - fu) + c(1, 0)[k] * fu) * (1 - fv) + (c(0, 1)[k] * (1 - fu) + c(1, 1)[k] * fu) * fv) as RGBA; } }]])),
+    row('3D: children in space under a 2D parent are finished first', checkScene([{ ...flat('S'), layers: [], children: [deep('src', a), deep('S', b)] }, deep('src', { rx: 40 })], [[{ m: M(a), pic: 'src' }, { m: M(b), pic: 'S' }], [{ m: M({ rx: 40 }), pic: 'src' }]])),
+    row('3D: a 2D parent\'s own picture in space cuts through its children', checkScene([{ ...deep('src', a, 0.8), children: [flat('C'), deep('S', b)] }, deep('src', { rx: 40 })], ['C', [{ m: M(b), pic: 'S' }, { m: M(a), pic: 'src', alpha: 0.8 }], [{ m: M({ rx: 40 }), pic: 'src' }]])),
+    row('3D: …and is turned over children that are not', checkScene([{ ...deep('src', { ry: 60 }), children: [flat('S')] }], ['S', [{ m: M({ ry: 60 }), pic: 'src' }]])),
+    row('3D: …and inside a group in space that is one picture', checkScene([{ ...deep('src', { ry: 60 }), children: [flat('S', { mode: 'add' })], parentMode: 'source-alpha-3d', parentSpace: at3({}) }], ['S', [{ m: M({ ry: 60 }), pic: 'src' }]])),
+  );
+  // More planes than one pass orders: one rank at a time, in order at each pixel's middle (so only the crossing lines differ).
+  const fan = Array.from({ length: 15 }, (_, i): Partial<SpaceBox> => ({ ry: -70 + 10 * i, rx: 5 * (i % 3) }));
+  const got = checkScene(fan.map((x, i) => deep(i % 2 ? 'S' : 'src', x, 0.8)), [fan.map((x, i) => ({ m: M(x), pic: i % 2 ? 'S' : 'src', alpha: 0.8 }))]);
+  rows.push(row('3D: fifteen planes cut through one another (mean difference)', { max: got.mean, mean: got.mean }, 2.5));
+}
 
 // Custom compositors (0.2.4): the gradient below, a map above (red ramp across, green ramp down,
 // blue in bands; partly see-through at the bottom right, fully transparent in a corner). The

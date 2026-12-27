@@ -19,14 +19,18 @@ import type { Interp } from '../model.ts';
 import type { Channels, Params, ParamValue } from '../params.ts';
 import { createEffect, EFFECT_INFO, sanitizeChannels, type Effect, type EffectKind } from '../effects.ts';
 import type { MapNote, NativeFx } from './nativeFx.ts';
+import { NEWBLUE } from './newblue.ts';
+import type { Kind040 } from '../effects040Info.ts';
 
-export type LegacyKind = Extract<EffectKind, 'deform-2' | 'swirl-2' | 'pinch-punch-2' | 'threshold' | 'wave-2' | 'gradient-map-2' | 'light-rays-2' | 'soft-contrast-2' | 'tv-simulator-3' | 'film-effects-2' | 'newsprint-2'>;
+export type LegacyKind = Extract<EffectKind, 'deform-2' | 'swirl-2' | 'pinch-punch-2' | 'threshold' | 'wave-2' | 'gradient-map-2' | 'light-rays-2' | 'soft-contrast-2' | 'tv-simulator-3' | 'film-effects-2' | 'newsprint-2' | Kind040>;
 
 interface Layout {
   kind: LegacyKind;
   /** The record's settings, or null when they do not fit the layout. `note` reports something left out. */
   read: (d: DataView, note: (code: string, title: string, status?: MapNote['status']) => void) => Params | null;
   basis: string;
+  /** VEGAS's render shows nothing of it: why SandBox's stands switched off (0.4.0). */
+  quiet?: string;
 }
 
 const f64 = (d: DataView, at: number) => (at + 8 <= d.byteLength ? d.getFloat64(at, true) : NaN);
@@ -52,9 +56,15 @@ const twist = (kind: 'swirl-2' | 'pinch-punch-2'): Layout => ({
 
 /** Effects whose reading and drawing were compared with a VEGAS render (docs/veg-format.md, 0.2.6): a legacy record of theirs is reported as implemented, not inferred. */
 export const COMPARED: ReadonlySet<string> = new Set<EffectKind>(['deform-2', 'swirl-2', 'threshold', 'gradient-map-2', 'light-rays-2', 'soft-contrast-2', 'newsprint-2', 'tv-simulator-3', 'wave-2',
-  'invert', 'hsl', 'color-curves', 'mirror', 'spherize-2', 'convolution', 'gaussian-blur', 'bump-map-2', 'cookie-cutter-2', 'border-2', 'lens-flare-2', 'unsharp-mask-2']);
+  'invert', 'hsl', 'color-curves', 'mirror', 'spherize-2', 'convolution', 'gaussian-blur', 'bump-map-2', 'cookie-cutter-2', 'border-2', 'lens-flare-2', 'unsharp-mask-2',
+  // 0.4.0: by class, as one effect stands for several plug-ins (`comparedPlugin`).
+]);
+
+/** Whether a class's reading and drawing were compared with a VEGAS render. */
+export const comparedPlugin = (plugin: string, kind: string): boolean => { const n = NEWBLUE[plugin.toUpperCase()]; return n ? n.near === 'close' : COMPARED.has(kind); };
 
 export const LEGACY_FX: Readonly<Record<string, Layout>> = {
+  ...NEWBLUE,
   'F4205AB4-E8C1-468F-9AD2-4FEB8DF04538': {
     kind: 'deform-2',
     basis: 'every control isolated in the owner\'s VEGAS Pro 18 project; geometry compared with its render',
@@ -223,7 +233,8 @@ export function mapLegacyFx(fx: NativeFx, notes: MapNote[]): Effect | null {
   const first = keys[0]?.value ?? read(fx.data);
   if (!first) return null;
   const e = createEffect(layout.kind, first as never);
-  e.bypass = fx.bypass;
+  e.bypass = fx.bypass || !!layout.quiet;
+  if (layout.quiet && !fx.bypass) note('fx-quiet', `${EFFECT_INFO[layout.kind].name}: put in the chain switched off. ${layout.quiet}; switch it on for SandBox's own version`, 'partial');
   if (keys.length > 1) {
     const anim: Channels = {};
     for (const def of EFFECT_INFO[layout.kind].params) {

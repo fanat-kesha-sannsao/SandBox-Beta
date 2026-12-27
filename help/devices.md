@@ -10,7 +10,7 @@ That also means two browsers can both "run SandBox" and still differ. A common e
 
 ## Support at a glance
 
-The table describes SandBox 0.3.4. "Not tested yet" means nobody has run SandBox on that combination for real, which is not the same as "does not work": treat it as experimental and keep backups.
+The table describes SandBox 0.3.4 and the versions before it: 0.4.0 has only been through the automated browser tests on a computer so far. "Not tested yet" means nobody has run SandBox on that combination for real, which is not the same as "does not work": treat it as experimental and keep backups.
 
 | Browser and device | Status |
 |---|---|

@@ -161,7 +161,7 @@ def part_b(page):
     rep = import_veg(page, name)
     check('B 7 tracks and 1,455 events, none skipped', (rep['tracks'], rep['events'], rep['skipped']) == (7, 1455, 0), str((rep['tracks'], rep['events'], rep['skipped'])))
     p = page.evaluate("""() => { const p = window.sandbox.app.project; const ev = p.tracks.flatMap((t) => t.events); const n = (k) => ev.flatMap((e) => e.effects ?? []).filter((f) => f.kind === k).length;
-      return { deform: n('deform-2'), old: n('deform'), out: (p.outputEffects ?? []).map((f) => f.kind), diff: p.tracks.filter((t) => t.compositeMode === 'difference').length, masks: ev.filter((e) => e.panCrop?.mask).length,
+      return { deform: n('deform-2'), old: n('deform'), out: (p.outputEffects ?? []).map((f) => f.kind), diff: p.tracks.filter((t) => t.compositeMode === 'difference-2').length, masks: ev.filter((e) => e.panCrop?.mask).length,
         others: Object.fromEntries(['newsprint-2', 'swirl-2', 'light-rays-2', 'soft-contrast-2', 'gradient-map-2', 'threshold', 'wave-2', 'tv-simulator-3'].map((k) => [k, n(k)])) }; }""")
     check('B 685 event Deforms and one on the output, as the corrected effect', (p['deform'], p['old'], p['out']) == (685, 0, ['deform-2']), str(p))
     check('B four Difference tracks and seven masks', (p['diff'], p['masks']) == (4, 7))
@@ -197,7 +197,7 @@ def part_b(page):
     total = sum(v for k, v in cur['s'].items())
     check('B the current report: every effect counted once, Deform rendered', cur['s']['unreadable'] == 0 and total == 3198 and sum(n for _, n in cur['d']) >= 686, str(cur))
     reopen(page, 'teox.sbx')
-    q = page.evaluate("() => { const p = window.sandbox.app.project; const ev = p.tracks.flatMap((t) => t.events); return [ev.length, ev.flatMap((e) => e.effects ?? []).filter((f) => f.kind === 'deform-2').length, p.tracks.filter((t) => t.compositeMode === 'difference').length]; }")
+    q = page.evaluate("() => { const p = window.sandbox.app.project; const ev = p.tracks.flatMap((t) => t.events); return [ev.length, ev.flatMap((e) => e.effects ?? []).filter((f) => f.kind === 'deform-2').length, p.tracks.filter((t) => t.compositeMode === 'difference-2').length]; }")
     check('B saved and reopened: events, Deforms, Difference', q == [1455, 685, 4], str(q))
     check('B the same picture after reopening', b.sig_at(page, at[0]) == with_fx)
 

@@ -32,7 +32,7 @@
 import type { Id, NativeRecord, OriginalFinding, OriginalImport, Project, TimelineEvent, Track } from '../model.ts';
 import type { CompatItem, CompatLocation, CompatStatus, ImportReport } from './import.ts';
 import { compositorIdentity, videoFxIdentity } from './catalog.ts';
-import { COMPARED, legacyKind } from './legacyFx.ts';
+import { LEGACY_FX, comparedPlugin, legacyKind } from './legacyFx.ts';
 import { processingCounts, processingLines } from './summary.ts';
 import { COMPOSITE_LABELS } from '../compositing.ts';
 import { COMPOSITOR_INFO } from '../compositors.ts';
@@ -116,18 +116,20 @@ class Items {
   }
 }
 
-/** Every SandBox effect id the project holds (to tell whether a carried record's effect still exists). */
-function effectIds(p: Project): Set<Id> {
+/** Every SandBox effect id the project holds (to tell whether a carried record's effect still exists), and which are switched off. */
+function effectIds(p: Project): { ids: Set<Id>; off: Set<Id> } {
   const ids = new Set<Id>();
-  for (const fx of p.outputEffects ?? []) ids.add(fx.id);
-  for (const fx of p.master?.effects ?? []) ids.add(fx.id);
-  for (const a of Object.values(p.assets)) for (const fx of a.effects ?? []) ids.add(fx.id);
+  const off = new Set<Id>();
+  const add = (fx: { id: Id; bypass?: boolean }) => { ids.add(fx.id); if (fx.bypass) off.add(fx.id); };
+  for (const fx of p.outputEffects ?? []) add(fx);
+  for (const fx of p.master?.effects ?? []) add(fx);
+  for (const a of Object.values(p.assets)) for (const fx of a.effects ?? []) add(fx);
   for (const t of p.tracks) {
-    for (const fx of t.videoEffects ?? []) ids.add(fx.id);
-    for (const fx of t.audioEffects ?? []) ids.add(fx.id);
-    for (const e of t.events) for (const fx of (e as { effects?: { id: Id }[] }).effects ?? []) ids.add(fx.id);
+    for (const fx of t.videoEffects ?? []) add(fx);
+    for (const fx of t.audioEffects ?? []) add(fx);
+    for (const e of t.events) for (const fx of (e as { effects?: { id: Id; bypass?: boolean }[] }).effects ?? []) add(fx);
   }
-  return ids;
+  return { ids, off };
 }
 
 /**
@@ -157,7 +159,7 @@ export function countText(i: Pick<CompatItem, 'count' | 'basis' | 'known'>): str
 export function currentCompatibility(p: Project): CurrentReport | null {
   if (!p.native) return null;
   const items = new Items();
-  const ids = effectIds(p);
+  const { ids, off } = effectIds(p);
   const effects = { carried: 0, recovered: 0, removed: 0, kept: 0 };
   const trackIndex = new Map(p.tracks.map((t, i) => [t.id, i]));
   const eventPlace = new Map<Id, CompatLocation>();
@@ -172,12 +174,23 @@ export function currentCompatibility(p: Project): CurrentReport | null {
   const record = (r: NativeRecord, where: 'event' | 'track' | 'output', loc: CompatLocation | undefined, track?: Track, event?: TimelineEvent) => {
     if (r.kind === 'video-fx' || r.kind === 'audio-fx') {
       const scope = scopeName(r, where, track);
+      if (r.mapped && ids.has(r.mapped) && r.standIn) {
+        effects.recovered++;
+        items.add('fx-stand-in', 'partial', 'processing', `${r.name} (${scope}): SandBox's effect of the same kind was put in its place; the plug-in's own settings are not read`, loc, r.plugin);
+        return;
+      }
       if (r.mapped && ids.has(r.mapped)) {
         const identity = r.kind === 'video-fx' ? videoFxIdentity(r.layout ?? '', r.plugin) : null;
         const inferred = identity?.source === 'inferred';
         // 0.2.5: legacy records read by their layout (Deform's was checked against a VEGAS render of controlled settings).
         const read = r.kind === 'video-fx' && r.layout !== 'ofx' && !!legacyKind(r.plugin);
-        const seen = COMPARED.has(identity?.sandbox ?? '');
+        const seen = comparedPlugin(r.plugin, identity?.sandbox ?? '');
+        const quiet = read ? LEGACY_FX[r.plugin.toUpperCase()].quiet : undefined;
+        if (quiet && off.has(r.mapped)) {
+          effects.carried++;
+          items.add('fx-quiet', 'partial', 'processing', `${r.name} (${scope}): in the chain, switched off. ${quiet}; switch it on for SandBox's own version`, loc, r.plugin);
+          return;
+        }
         const basis = inferred ? ' (identity inferred)' : read ? (seen ? ' (settings read from its record; its drawing compared with VEGAS renders)' : ' (settings read from its record, not compared with VEGAS renders)') : '';
         if (r.recovered) effects.recovered++; else effects.carried++;
         if (r.read === 'partial' && r.layout !== 'ofx' && legacyKind(r.plugin) === 'film-effects-2') items.add('legacy-particles', 'partial', 'processing', `${r.name} (${scope}): its particles (dust, hairs, scratches and the like) are kept, not drawn`, loc, r.plugin);
@@ -197,7 +210,7 @@ export function currentCompatibility(p: Project): CurrentReport | null {
       const mode = track?.compositeMode ?? 'source-alpha';
       // 0.2.4: a class whose mode is established composites as that mode (at import, or after Re-evaluate);
       // a mode the user chose since is the user's.
-      if (r.mapped && mode === r.mapped) items.add('composite-custom-mapped', 'implemented', 'processing', `Custom compositor class composited as ${COMPOSITE_LABELS[mode]}${r.recovered ? ' — recovered after the import' : ''} (${known?.evidence ?? 'mapped'}; not yet compared with VEGAS renders)`, loc, r.plugin);
+      if (r.mapped && mode === r.mapped) items.add('composite-custom-mapped', 'implemented', 'processing', `Custom compositor class composited as ${COMPOSITE_LABELS[mode]}${r.recovered ? ' — recovered after the import' : ''} (${known?.evidence ?? 'mapped'})`, loc, r.plugin);
       else if (r.mapped) items.add('composite-custom-changed', 'preserved', 'processing', `Custom compositor class (composited as ${COMPOSITE_LABELS[r.mapped as keyof typeof COMPOSITE_LABELS] ?? r.mapped} at first): the track's mode was changed since (${COMPOSITE_LABELS[mode]}); the class is kept`, loc, r.plugin);
       else if (known?.compositor) items.add('composite-custom-known', 'preserved', 'processing', `Custom track compositing by ${known.name}: identified, settings layout not established; the class is kept (${track?.compositor ? `the track now uses SandBox's ${COMPOSITOR_INFO[track.compositor.kind].name}` : 'Source Alpha is used'})`, loc, r.plugin);
       else if (known?.mode) items.add('composite-custom', 'unsupported', 'processing', `Custom compositor class SandBox now composites as ${COMPOSITE_LABELS[known.mode]}, not applied in this project yet: Source Alpha is used (Re-evaluate Native Compatibility applies it)`, loc, r.plugin);

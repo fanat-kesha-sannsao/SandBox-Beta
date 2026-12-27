@@ -113,6 +113,7 @@ test('THE EPICNESS OF FLIPPY imported by 0.2.2: Re-evaluate applies its 7 masks 
   doc.project.outputEffects = (doc.project.outputEffects ?? []).filter((f: { id: string }) => !newOut.has(f.id));
   for (const r of doc.project.native.records ?? []) if (newOut.has(r.mapped)) delete r.mapped;
   for (const t of doc.project.tracks) {
+    if (t.compositeMode === 'difference-2') t.compositeMode = 'difference'; // (0.4.0 draws Difference as VEGAS does with opacity)
     if (t.audioEffects) {
       const gone = new Set(t.audioEffects.filter((f: { kind: string }) => !OLD_AUDIO.has(f.kind)).map((f: { id: string }) => f.id));
       t.audioEffects = t.audioEffects.filter((f: { id: string }) => !gone.has(f.id));

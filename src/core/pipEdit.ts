@@ -4,6 +4,8 @@
  * is kept. Points are in the pixels of the picture the effect works on (w×h), y down.
  */
 
+import { inSpace } from './compositing.ts';
+import { isIdentitySpace, spaceAt, type SpaceMotion } from './space.ts';
 import type { Params } from './params.ts';
 import { PIP_CORNERS, pipQuad, pipShape } from './effects025Info.ts';
 import type { Project, VideoEvent } from './model.ts';
@@ -85,26 +87,42 @@ export function trackMatrix(p: Project, trackId: string, t: Ticks): Affine {
   let m: Affine = [1, 0, 0, 1, 0, 0];
   if (i < 0) return m;
   const add = (motion: Parameters<typeof motionAt>[0]) => { const a = motionAt(motion, t); if (a) m = compose(boxMatrix(a.box, frame), m); };
-  add(p.tracks[i].motion);
+  if (!inSpace(p.tracks[i].compositeMode)) add(p.tracks[i].motion);
   const depth = (k: number) => p.tracks[k].compositeDepth ?? 0;
   const next = p.tracks.slice(i + 1).find((x) => x.type === 'video');
-  if (next && (next.compositeDepth ?? 0) > depth(i)) add(p.tracks[i].parentMotion);
+  if (next && (next.compositeDepth ?? 0) > depth(i) && !inSpace(p.tracks[i].parentMode)) add(p.tracks[i].parentMotion);
   for (let k = i - 1, d = depth(i); k >= 0 && d > 0; k--) {
     if (p.tracks[k].type !== 'video' || depth(k) >= d) continue;
     d = depth(k);
-    add(p.tracks[k].parentMotion);
+    if (!inSpace(p.tracks[k].parentMode)) add(p.tracks[k].parentMotion);
   }
   return m;
 }
 
+/** Whether a track's picture is moved in space at `t`, by its own box or a group's: then no flat map puts it on the frame. */
+function movedInSpace(p: Project, trackId: string, t: Ticks): boolean {
+  const video = p.tracks.filter((x) => x.type === 'video');
+  const at = video.findIndex((x) => x.id === trackId);
+  if (at < 0) return false;
+  const moved = (m: SpaceMotion | undefined) => !!m && !isIdentitySpace(spaceAt(m, t));
+  if (inSpace(video[at].compositeMode) && moved(video[at].motion3d)) return true;
+  for (let k = at, d = Infinity; k >= 0 && d > 0; k--) {
+    const own = video[k].compositeDepth ?? 0;
+    if (k !== at && own >= d) continue;
+    d = own;
+    if (inSpace(video[k].parentMode) && moved(video[k].parentMotion3d)) return true;
+  }
+  return false;
+}
+
 /** The picture an effect of an event works on at project time `t`: its size, and where its pixels are in the frame (before Pan/Crop through it). Null outside the event. */
 export function effectSpace(p: Project, e: VideoEvent, trackId: string, beforePanCrop: boolean, t: Ticks): { size: [number, number]; toFrame: Affine } | null {
-  if (t < e.start || t >= eventEnd(e)) return null;
+  if (t < e.start || t >= eventEnd(e) || movedInSpace(p, trackId, t)) return null;
   const frame: [number, number] = [p.settings.width, p.settings.height];
   const track = trackMatrix(p, trackId, t);
   if (!beforePanCrop) return { size: frame, toFrame: track };
   const src = sourceSize(p, e);
-  const pl = placement(panAt(e.panCrop, animTime(e, t), src), src, frame, e.panCrop.keepAspect);
+  const pl = placement(panAt(e.panCrop, animTime(e, t), src), src, frame, e.panCrop.keepAspect, e.panCrop.fill);
   const o = mapToFrame(pl, 0, 0);
   const x = mapToFrame(pl, 1, 0);
   const y = mapToFrame(pl, 0, 1);

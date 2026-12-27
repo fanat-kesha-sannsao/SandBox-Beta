@@ -138,9 +138,10 @@ export function sanitizeKeys(d: ParamDef, keys: readonly ParamKey[], fallback: P
 
 /**
  * How far a handle may reach up or down, in heights of the curve's graph (1 before 0.2.6, which
- * flattened steep native curves: VEGAS's reach 1.6 in CoolVEGReplace).
+ * flattened steep native curves; 8 before 0.4.0: VEGAS's reach 71 in THE EPICNESS OF FLIPPY, and an
+ * upright one has no end, `UPRIGHT` in veg/colorCurves.ts).
  */
-export const HANDLE_REACH = 8;
+export const HANDLE_REACH = 1e5;
 
 /** A curve value in range: whole points, sorted by x, x and y clamped, handles within the curve's width and `HANDLE_REACH`. */
 export function sanitizeCurve(d: CurveDef, v: unknown): number[] | null {

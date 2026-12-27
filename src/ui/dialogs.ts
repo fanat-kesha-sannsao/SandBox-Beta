@@ -1,10 +1,11 @@
 /** Modal dialogs: export, media relinking, project properties, event properties, paste repeat, time selection, shortcuts and about. */
 
 import { APP_VERSION, type App } from '../app.ts';
-import type { AudioChannels, Asset, AudioEvent, Id, ProjectSettings, TimelineEvent, VideoEvent } from '../core/model.ts';
+import type { AlphaReading, AudioChannels, Asset, AudioEvent, Id, ProjectSettings, TimelineEvent, VideoEvent } from '../core/model.ts';
 import { AUDIO_CHANNELS, MAX_LEAD, MAX_RATE, MIN_RATE, VEGAS_AAC_LEAD, entryName, eventLoop, loopPeriod, projectEnd, clipEnds, sourceBounds, sourceDelta, sourceRange } from '../core/model.ts';
-import { MAX_PASTED_EVENTS, clipSpan, expandGroups, moveEvents, pasteRepeat, setAudioFade, setPitch, setPreservePitch, setStretch, setRate, setReverse, slipEvents, stretchEvents, trimEvents, updateEvent, MAX_PITCH, MIN_PITCH } from '../core/edit.ts';
+import { MAX_PASTED_EVENTS, clipSpan, expandGroups, moveEvents, pasteRepeat, setAssetAlpha, setAudioFade, setPitch, setPreservePitch, setStretch, setRate, setReverse, slipEvents, stretchEvents, trimEvents, updateEvent, MAX_PITCH, MIN_PITCH } from '../core/edit.ts';
 import { setSwitch } from '../core/switches.ts';
+import { readStretch } from '../core/veg/nativeStretch.ts';
 import { DEFAULT_PIECES, MAX_FORMANT_SHIFT, STRETCH_METHODS, hasFormants, methodOf, type StretchMethod } from '../core/stretch.ts';
 import { STRETCH_MODES_026 } from '../core/audioFx026Info.ts';
 import { GRID_UNITS, RULER_FORMATS, dropFramesPerMinute, unitTicks, wholeCount } from '../core/timing.ts';
@@ -901,10 +902,10 @@ export function eventPropertiesDialog(app: App): void {
       keepFormants.set(audios.every((x) => !!x.stretch?.keepFormants));
       same(audios.map((x) => x.stretch?.formantShift ?? 0), formantShift, (v) => v / 100);
       pitch.setDisabled(m === 'none');
-      const native = [...new Set(audios.map((x) => x.native?.sound?.method).filter((x) => x !== undefined))];
+      const native = [...new Map(audios.flatMap((x) => (x.native?.sound ? [readStretch(x.native.sound)] : [])).map((x) => [x.name, x])).values()];
       methodNote.textContent = [
         m ? STRETCH_METHODS.find((x) => x.value === m)!.help + '.' : 'The selected events have different methods.',
-        native.length ? `Imported method: number ${native.join(', ')} of the VEGAS project (which of VEGAS's methods that is has not been established). Processing: SandBox ${m ? STRETCH_METHODS.find((x) => x.value === m)!.label.replace(/ \(.*/, '') : 'as chosen'}, not VEGAS's own.` : '',
+        native.length ? `Imported method: ${native.map((x) => `${x.name}${x.note ? ` (${x.note})` : ''}`).join('; ')}. Processing: SandBox ${m ? STRETCH_METHODS.find((x) => x.value === m)!.label.replace(/ \(.*/, '') : 'as chosen'}${native.every((x) => x.match === 'same') && m === 'none' ? '' : ', not VEGAS\'s own'}.` : '',
       ].filter(Boolean).join(' ');
     }
     const routes = [...new Set(audios.map((x) => x.channels ?? 'both'))];
@@ -947,7 +948,7 @@ function eventFacts(app: App, e: TimelineEvent): [string, string][] {
   const n = e.native;
   if (n?.id) {
     out.push(['VEGAS event', `${n.id}${n.name ? `, "${n.name}"` : ''}`]);
-    const words = [n.flags !== undefined ? `flags 0x${n.flags.toString(16)}` : '', n.picture ? `picture flags 0x${n.picture.flags.toString(16)}` : '', n.sound ? `stretch method ${n.sound.method}, flags ${n.sound.flags}${n.sound.lock !== undefined ? `, lock word ${n.sound.lock}` : ''}` : ''].filter(Boolean).join('; ');
+    const words = [n.flags !== undefined ? `flags 0x${n.flags.toString(16)}` : '', n.picture ? `picture flags 0x${n.picture.flags.toString(16)}` : '', n.sound ? `stretch ${readStretch(n.sound).name}, method ${n.sound.method}, flags ${n.sound.flags}${n.sound.lock !== undefined ? `, lock word ${n.sound.lock}` : ''}` : ''].filter(Boolean).join('; ');
     if (words) out.push(['As VEGAS wrote it', words]);
   }
   return out;
@@ -1047,6 +1048,19 @@ function replaceWith(app: App, entries: Asset[], probed: Awaited<ReturnType<type
  * (0.2.1). The entry's identity is its own; the file can change (Replace
  * Media) without changing the entry, its events or its Media FX.
  */
+/** How an entry's transparency is read, with what the file says of it. */
+function alphaField(app: App, a: Asset): HTMLElement {
+  const stated = app.library.get(a.id)?.premultiplied;
+  const select = h('select', { 'aria-label': 'Transparency' },
+    h('option', { value: '' }, stated ? 'As the file says: premultiplied' : 'Automatic: straight'),
+    h('option', { value: 'straight' }, 'Straight: the color as it is, the alpha beside it'),
+    h('option', { value: 'premultiplied' }, 'Premultiplied: the color already darkened by the alpha'),
+    h('option', { value: 'ignore' }, 'Ignore: the picture is opaque')) as HTMLSelectElement;
+  select.value = a.alpha ?? '';
+  select.addEventListener('change', () => app.edit('Transparency', (p) => setAssetAlpha(p, a.id, (select.value || null) as AlphaReading | null)));
+  return h('label', { class: 'field wide', title: 'Dark edges around a cut-out picture mean its colors were already multiplied by the transparency: choose Premultiplied. Light or colored edges mean the opposite: choose Straight. It belongs to this entry; every event of it follows' }, h('span', { class: 'field-label' }, 'Transparency'), select);
+}
+
 export function mediaPropertiesDialog(app: App, a0: Asset, onMediaFx: (a: Asset) => void, onReplace: (a: Asset[]) => void): void {
   const a = app.project.assets[a0.id] ?? a0;
   const lib = app.library;
@@ -1062,6 +1076,7 @@ export function mediaPropertiesDialog(app: App, a0: Asset, onMediaFx: (a: Asset)
       row('Reads', lib.has(a.id) ? a.name : `${a.name} (offline)`),
       row('Content', `${a.kind}${a.video && a.kind !== 'audio' ? `, ${a.video.width}×${a.video.height}` : ''}${a.audio ? `, ${a.audio.sampleRate} Hz ${a.audio.channels === 1 ? 'mono' : 'stereo'}` : ''}${a.kind !== 'image' ? `, ${formatSeconds(a.duration / TICKS_PER_SECOND)}` : ''}`),
       row('Events', String(events.length)),
+      ...(a.video && a.kind !== 'audio' ? [(lib.get(a.id)?.alpha ?? a.video.alpha) || a.alpha ? alphaField(app, a) : row('Transparency', lib.get(a.id) ? 'none in this file' : 'shown once the file is there')] : []),
       row('Media FX', fx.length ? fx.map((f) => `${f.bypass ? '(bypassed) ' : ''}${f.kind}`).join(', ') : 'none'),
       row('Looping', a.loop ? `on, repeating every ${formatSeconds(loopPeriod(a) / TICKS_PER_SECOND)}` : 'off'),
       a.audio ? numberControl('Sound starts at sample', a.audio.lead ?? 0, { step: 1, digits: 0, integer: true, min: 0, max: MAX_LEAD, title: `Samples skipped at the start of the sound. AAC encoders put silence first; VEGAS leaves out ${VEGAS_AAC_LEAD} where the file does not say how long it is, so media located for an imported VEGAS project starts there`, onInput: (v, final) => { if (final) app.setLead(a.id, v); } }).el : '',

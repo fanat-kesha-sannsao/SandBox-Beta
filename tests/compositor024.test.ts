@@ -36,7 +36,7 @@ function oldImport(classes: (string | null)[], modes: (Track['compositeMode'] | 
 }
 
 test('the class is host-confirmed Difference; unknown classes have no mode', () => {
-  assert.equal(compositorIdentity(FLIPPY_CLASS)?.mode, 'difference');
+  assert.equal(compositorIdentity(FLIPPY_CLASS)?.mode, 'difference-2');
   assert.equal(compositorIdentity(FLIPPY_CLASS.toLowerCase())?.source, 'host');
   assert.equal(compositorIdentity('A0EA25A6-851F-481D-ABE4-9359422497C2')?.mode, undefined);
 });
@@ -47,14 +47,14 @@ test('Re-evaluate applies Difference to tracks still at Source Alpha, keeps leve
   assert.equal(recoverableCount(p), 2);
   const r = reevaluateNative(p);
   assert.deepEqual(r.compositing, { applied: 2, own: 0 });
-  assert.equal(r.project.tracks[0].compositeMode, 'difference');
-  assert.equal(r.project.tracks[1].compositeMode, 'difference');
+  assert.equal(r.project.tracks[0].compositeMode, 'difference-2');
+  assert.equal(r.project.tracks[1].compositeMode, 'difference-2');
   assert.equal(r.project.tracks[1].volume, 0.6, 'the composite level stays');
   assert.equal(r.project.tracks[1].compositeDepth, 1, 'the hierarchy stays');
   assert.equal(r.project.tracks[2].compositeMode, undefined);
   const rec = r.project.tracks[0].native!.records![0];
   assert.equal(rec.plugin, FLIPPY_CLASS, 'the native class stays');
-  assert.equal(rec.mapped, 'difference');
+  assert.equal(rec.mapped, 'difference-2');
   assert.equal(rec.recovered, true);
   assert.equal(recoverableCount(r.project), 0);
   const again = reevaluateNative(r.project);
@@ -64,8 +64,8 @@ test('Re-evaluate applies Difference to tracks still at Source Alpha, keeps leve
   assert.equal(p.tracks[0].compositeMode, undefined);
   // Saved and reopened, it stays applied.
   const back = parseProjectFile(serializeProject(r.project, 'test')).project;
-  assert.equal(back.tracks[0].compositeMode, 'difference');
-  assert.equal(back.tracks[0].native!.records![0].mapped, 'difference');
+  assert.equal(back.tracks[0].compositeMode, 'difference-2');
+  assert.equal(back.tracks[0].native!.records![0].mapped, 'difference-2');
 });
 
 test('a mode the user chose is kept; an unknown class stays unsupported', () => {
@@ -113,7 +113,7 @@ test('THE EPICNESS OF FLIPPY: its four custom-compositor tracks import as Differ
     [2, 779, undefined, null], [2, 3, undefined, null],
   ]);
   const { project: p, report } = importVeg(doc, 'THE EPICNESS OF FLIPPY VEG FILE.veg');
-  assert.deepEqual(p.tracks.filter((t) => t.type === 'video').map((t) => t.compositeMode ?? 'source-alpha'), ['source-alpha', 'difference', 'difference', 'difference', 'difference']);
+  assert.deepEqual(p.tracks.filter((t) => t.type === 'video').map((t) => t.compositeMode ?? 'source-alpha'), ['source-alpha', 'difference-2', 'difference-2', 'difference-2', 'difference-2']);
   assert.ok(p.tracks.filter((t) => t.type === 'video').every((t) => t.volume === 1), 'composite level 1.0 kept');
   assert.equal(report.items.find((i) => i.code === 'composite-custom-mapped')?.count, 4);
   assert.ok(!report.items.some((i) => i.code === 'composite-custom'));

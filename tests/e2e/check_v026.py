@@ -342,7 +342,7 @@ def part_d(page):
     org.locator('.org-search').fill('')
     total = org.locator('.org-item').count()
     # 0.2.7 adds Scene Rotation and Dual Fish Eye Stitching (check_v027.py E).
-    check('D the organizer lists 74 Video FX (72 of 0.2.6 and 0.2.7\'s two)', total == 74, str(total))
+    check('D the organizer lists 83 Video FX (74 until 0.4.0, and its nine)', total == 83, str(total))
     wrong = []
     errors = []
     for name, kind, preset in VIDEO_026:
@@ -465,7 +465,7 @@ def part_e(page):
     org = organizer(page, 'Audio FX', 'audio-fx')
     org.locator('.org-search').fill('')
     # 51 kinds: the three fixed track tools (gate, compressor, EQ) are in no chain, and Event Pitch is listed beside them.
-    check('E the organizer lists 48 chain effects and Event Pitch', org.locator('.org-item').count() == 49, str(org.locator('.org-item').count()))
+    check('E the organizer lists 51 chain effects (48 until 0.4.0, and its three) and Event Pitch', org.locator('.org-item').count() == 52, str(org.locator('.org-item').count()))
     out, errors = [], []
     for name, kind, preset in AUDIO_026:
         page.evaluate("(id) => window.sandbox.app.select([id])", ev)

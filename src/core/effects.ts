@@ -32,6 +32,7 @@ import { INFO_024, TIME_KINDS, isKind024, type Kind024 } from './effects024Info.
 import { apply024 } from './effects024.ts';
 import { INFO_025, REVISED, RETIRED, TIME_KINDS_025, isKind025, upgradedParams, type Kind025 } from './effects025Info.ts';
 import { apply025 } from './effects025.ts';
+import { KINDS_040 } from './effects040Info.ts';
 import { CLOCK_KINDS, INFO_026, REVISED_026, isKind026, upgraded026, type Kind026 } from './effects026Info.ts';
 import { apply026 } from './effects026.ts';
 
@@ -109,7 +110,7 @@ export interface EffectInfo {
 export const STRAIGHT_CURVE = [0, 0, -0.2, 0, 0.2, 0.2, 1, 1, -0.2, -0.2, 0.2, 0];
 
 /** The format version that introduced each video effect (0.2.1's five are format 7). */
-export const EFFECT_SINCE: Partial<Record<EffectKind, number>> = { 'color-curves': 7, convolution: 7, mirror: 7, spherize: 7, 'bump-map': 7, 'gaussian-blur': 8, 'linear-blur': 8, deform: 8, ...Object.fromEntries(Object.keys(INFO_024).map((k) => [k, 10])), ...Object.fromEntries(Object.keys(INFO_025).map((k) => [k, 11])), ...Object.fromEntries(Object.keys(INFO_026).map((k) => [k, 12])), 'scene-rotation': 13, stitching: 13, 'color-corrector-secondary-2': 15 };
+export const EFFECT_SINCE: Partial<Record<EffectKind, number>> = { 'color-curves': 7, convolution: 7, mirror: 7, spherize: 7, 'bump-map': 7, 'gaussian-blur': 8, 'linear-blur': 8, deform: 8, ...Object.fromEntries(Object.keys(INFO_024).map((k) => [k, 10])), ...Object.fromEntries(Object.keys(INFO_025).map((k) => [k, 11])), ...Object.fromEntries(Object.keys(INFO_026).map((k) => [k, 12])), 'scene-rotation': 13, stitching: 13, 'color-corrector-secondary-2': 15, ...Object.fromEntries(KINDS_040.map((k) => [k, 17])) };
 
 export const EFFECT_INFO: Record<EffectKind, EffectInfo> = {
   hsl: {

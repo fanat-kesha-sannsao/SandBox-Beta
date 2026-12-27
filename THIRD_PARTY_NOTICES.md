@@ -62,6 +62,18 @@ Same source, revision and license as above (`b90f41337eba58b8db03ee62f15e49c3faa
 | `crates/effects/src/generators.rs`, `noise_texture.rs`, `color_gradient.rs`, `credit_roll.rs` (parameter tables only; not `noise_tables.rs`) | `src/core/generators027.ts`, `src/core/veg/generated.ts` | Names, ranges and presets; native parameter names | The noise itself is SandBox's (see above) | Presets in range; GPU against CPU; rendered in `check_v027.py` |
 | `crates/timeline/src/pancrop.rs`, `model.rs` (Adjust source media's 3 % `adjust_factor`, the smoothness spline) | `src/core/pancrop.ts` | The 3 % tolerance and the path spline | The tolerance's crop was fitted on X Goes Crazy's render (624 × 352 in 16:9: its first 351 rows) | XGC 480 × 270: fitted mapping 38.3 dB against 32.6 cropped centrally |
 
+### BananaV in 0.4.0
+
+Same source, revision and license as above (`b90f41337eba58b8db03ee62f15e49c3faadf15e`, GPL-3.0-or-later, the BananaV authors).
+
+| BananaV (upstream path) | Destination in SandBox | What was taken | Adaptations | Independent verification here |
+|---|---|---|---|---|
+| `crates/prores/src/decode.rs`, tables and `qscale` of `crates/prores/src/lib.rs` | `src/media/mov/prores.c`, compiled to `prores.wasm` | The order of a ProRes frame's headers, slices and codewords, the tables, the lossless alpha | Rewritten in C: samples keep fractions of a step until they are colors, four transforms at once, interpolated half-width chroma, RGBA output, every size checked, damaged slices left out and counted | Every frame of eight movies against ffmpeg's decoding (at most 0.95 of a level of 255 apart), four of them also against the pictures they were made from; 1,500 damaged frames |
+
+The number 12 for 3D Source Alpha in a `.veg` is a fact taken from BananaV's reader.
+
+The build tool Zig 0.17.1, which rebuilds `prores.wasm` as it does `stretch.wasm`, is not distributed.
+
 ## Engineering references (no code included)
 
 ### BananaV
@@ -81,6 +93,14 @@ Consulted in 0.2.3 for the names of legacy VEGAS and NewBlue video plug-in class
 ### The owner's VEGAS Pro 18 inventory (private, not distributed)
 
 The JSON file produced by `tools/vegas/SandBoxInventory.cs` in the owner's VEGAS Pro 18 (2026-12) was used in 0.2.4 as host evidence: plug-in names and UniqueIDs, the OFX parameter names, types and choice lists of the effects in THE EPICNESS OF FLIPPY, the compositing mode VEGAS reports for its custom-compositor tracks (Difference), and occurrence counts (which correlate the legacy Newsprint, Invert and Border classes with their OFX conversions). SandBox's catalog records the identities and the reasons; in 0.2.5 it was used again for the OFX ids of the twelve new effects, Solid Color and Test Pattern. The inventory itself, its preset lists (including the owner's personal presets) and the owner's projects are not included in SandBox or its factory presets.
+
+### Public descriptions used in 0.4.0
+
+Formats were implemented from their published descriptions; no code was taken: ProRes (SMPTE RDD 36, through BananaV as above), QuickTime Animation (Apple's QuickTime File Format; the MultimediaWiki's page), PNG (W3C, third edition), Advanced Systems Format (Microsoft), the Windows library format and its version resource (Microsoft), VST 3's `moduleinfo.json` (Steinberg). ffmpeg was used as a tool to make and compare test movies; nothing of it is in SandBox.
+
+### Third-party plug-ins (nothing of them included)
+
+Names, identifiers, versions and SHA-256 fingerprints of plug-ins the owner uses (NewBlue, 4ormulator, Resolume, CMT, Image-Line) are in SandBox as facts, to say what a project names. No plug-in was run or disassembled, and no part of one (code, shader, preset, picture) is in SandBox, its repository or its tests. Its Film Look, blurs, Dream Glow, Warp, Ripple, Earthquake, Shear Energy, Bitcrusher, Vocoder and Formant Filter are SandBox's own, fitted by comparing pictures of the owner's VEGAS renders or written from what such effects do in general. All names belong to their owners, who have no part in SandBox.
 
 ### The owner's Deform research (private, not distributed)
 

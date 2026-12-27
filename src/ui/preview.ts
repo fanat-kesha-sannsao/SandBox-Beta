@@ -18,7 +18,7 @@ import { APP_VERSION, type App, type PreviewQuality } from '../app.ts';
 import type { Project, VideoEvent } from '../core/model.ts';
 import { animTime, eventEnd, findEvent, projectEnd, sourceSize } from '../core/model.ts';
 import { updateEvent } from '../core/edit.ts';
-import { fromObject, mapToFrame, mapToSource, panAt, placement, toObject, writePanAt, type ObjectTransform } from '../core/pancrop.ts';
+import { fromObject, objectCorners, panAt, placement, showsAt, toObject, writePanAt, type ObjectTransform } from '../core/pancrop.ts';
 import { videoLayers } from '../core/timeline.ts';
 import { applyAffine, dragPip, invertAffine, pipHandles, pipOutline, type Affine, type PipHandle } from '../core/pipEdit.ts';
 import type { Params } from '../core/params.ts';
@@ -342,20 +342,15 @@ export class PreviewView {
     const frame: [number, number] = [p.settings.width, p.settings.height];
     const src = sourceSize(p, e);
     const state = panAt(e.panCrop, animTime(e, t), src);
-    const pl = placement(state, src, frame, e.panCrop.keepAspect);
     const k = this.display[0] / frame[0];
-    const [l, tp, r, b] = pl.limits;
-    const corners = ([[l, tp], [r, tp], [r, b], [l, b]] as [number, number][]).map(([x, y]) => {
-      const [fx, fy] = mapToFrame(pl, x, y);
-      return [fx * k, fy * k] as [number, number];
-    });
+    const corners = objectCorners(state, src, frame, e.panCrop.keepAspect, e.panCrop.fill).map(([x, y]) => [x * k, y * k] as [number, number]);
     const center: [number, number] = [(corners[0][0] + corners[2][0]) / 2, (corners[0][1] + corners[2][1]) / 2];
     const topMid: [number, number] = [(corners[0][0] + corners[1][0]) / 2, (corners[0][1] + corners[1][1]) / 2];
     const dx = topMid[0] - center[0];
     const dy = topMid[1] - center[1];
     const len = Math.hypot(dx, dy) || 1;
     const rotateAt: [number, number] = [topMid[0] + (dx / len) * 22, topMid[1] + (dy / len) * 22];
-    return { event: e, corners, center, rotateAt, obj: toObject(state, src, frame, e.panCrop.keepAspect), k };
+    return { event: e, corners, center, rotateAt, obj: toObject(state, src, frame, e.panCrop.keepAspect, e.panCrop.fill), k };
   }
 
   /** The open effect window's Picture in Picture as the preview shows it now; null when there is none to handle. */
@@ -591,10 +586,7 @@ export class PreviewView {
     for (let i = stacks.length - 1; i >= 0; i--) {
       for (let j = stacks[i].layers.length - 1; j >= 0; j--) {
         const e = stacks[i].layers[j].event;
-        const pl = placement(panAt(e.panCrop, animTime(e, t), sourceSize(p, e)), sourceSize(p, e), frame, e.panCrop.keepAspect);
-        const [qx, qy] = mapToSource(pl, fx, fy);
-        const [l, tp, r, b] = pl.limits;
-        if (fx >= pl.clip[0] && fx < pl.clip[2] && fy >= pl.clip[1] && fy < pl.clip[3] && qx >= l && qx < r && qy >= tp && qy < b) return e.id;
+        if (showsAt(placement(panAt(e.panCrop, animTime(e, t), sourceSize(p, e)), sourceSize(p, e), frame, e.panCrop.keepAspect, e.panCrop.fill), fx, fy)) return e.id;
       }
     }
     return null;
@@ -692,7 +684,7 @@ export class PreviewView {
     const src = sourceSize(d.base, ev);
     const at = animTime(ev, app.time);
     const prev = panAt(ev.panCrop, at, src);
-    const next = fromObject(o, prev, src, frame, ev.panCrop.keepAspect);
+    const next = fromObject(o, prev, src, frame, ev.panCrop.keepAspect, ev.panCrop.fill);
     app.update(updateEvent<VideoEvent>(d.base, ev.id, (x) => ({ ...x, panCrop: writePanAt(x.panCrop, at, next, src) })));
   }
 

@@ -20,14 +20,14 @@
  */
 
 import type { AudioEvent, NativeMask, NativeRecord, Project, TimelineEvent, Track, VideoEvent } from '../model.ts';
-import type { Effect } from '../effects.ts';
-import { EVENT_ONLY_AUDIO_FX, type AudioEffect } from '../audioEffects.ts';
+import { createEffect, isEffectKind, type Effect } from '../effects.ts';
+import { EVENT_ONLY_AUDIO_FX, createAudioEffect, isAudioEffectKind, type AudioEffect, type AudioEffectKind } from '../audioEffects.ts';
 import { compositorIdentity, videoFxIdentity } from './catalog.ts';
 import { GENERATED_SIZE } from '../model.ts';
 import { mapGenerator } from './generated.ts';
 import { audioFxKind, fromRecord, mapAudioFx, mapVideoFx, type MapNote } from './nativeFx.ts';
 import { mapNativeMask } from './nativeMask.ts';
-import { COMPARED, legacyKind } from './legacyFx.ts';
+import { comparedPlugin, legacyKind } from './legacyFx.ts';
 import { readingOf } from './summary.ts';
 import { UNREAD_ITEM } from './import.ts';
 import { maskList } from './read.ts';
@@ -117,6 +117,11 @@ function panCropPosition(e: VideoEvent, records: readonly NativeRecord[]): numbe
 export interface RecoveryOptions {
   /** Effects whose native place cannot be matched (their chain was edited) go to the end of their chain; otherwise they are left as kept records. Default true. */
   appendUnmatched?: boolean;
+  /**
+   * SandBox's effects to put where kept plug-ins were (0.4.0), by the plug-in as the records name it. Their settings
+   * are not read: the effect starts with its own, and the record says `standIn`. Given, nothing else is carried.
+   */
+  standIns?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -125,6 +130,7 @@ export interface RecoveryOptions {
  */
 export function reevaluateNative(p: Project, opts: RecoveryOptions = {}): RecoveryResult {
   const appendUnmatched = opts.appendUnmatched ?? true;
+  const standIns = opts.standIns;
   const added = new Map<string, number>();
   const skipped = new Map<string, number>();
   const unreadable = new Map<string, number>();
@@ -136,7 +142,9 @@ export function reevaluateNative(p: Project, opts: RecoveryOptions = {}): Recove
   const generators = { applied: 0, own: 0 };
 
   /** Carries a record list into a chain (no Pan/Crop): video or audio, track or output. */
-  const carry = <F extends { id: string }>(chain: readonly F[] | undefined, records: readonly NativeRecord[] | undefined, kind: 'video-fx' | 'audio-fx', map: (r: NativeRecord) => F | null, allowed: (r: NativeRecord) => boolean): { chain: F[]; records: NativeRecord[] } | null => {
+  const carry = <F extends { id: string }>(chain: readonly F[] | undefined, all: readonly NativeRecord[] | undefined, kind: 'video-fx' | 'audio-fx', map: (r: NativeRecord) => F | null, allowed: (r: NativeRecord) => boolean, after = false): { chain: F[]; records: NativeRecord[] } | null => {
+    // The effects before and after a track's Composite point are two chains.
+    const records = all?.filter((r) => !!r.afterComposite === after);
     if (!records?.length) return null;
     const todo = records.filter((r) => r.kind === kind && !r.mapped && allowed(r));
     if (!todo.length) return null;
@@ -145,8 +153,8 @@ export function reevaluateNative(p: Project, opts: RecoveryOptions = {}): Recove
     const taken = new Set(positions.filter((r) => !r.mapped).map((r) => r.position!));
     const max = Math.max(-1, ...positions.map((r) => r.position!));
     const free = Array.from({ length: max + 1 + out.length }, (_, i) => i).filter((i) => !taken.has(i)).slice(0, out.length);
-    const known = knownPositions(out, records, free);
-    const next = records.map((r) => ({ ...r }));
+    const known = knownPositions(out, records, after ? [] : free);
+    const next = all!.map((r) => ({ ...r }));
     let changed = false;
     for (const r of [...todo].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))) {
       const at = notes.length;
@@ -154,7 +162,7 @@ export function reevaluateNative(p: Project, opts: RecoveryOptions = {}): Recove
       if (!fx) { count(unreadable, r.name); continue; }
       if (!appendUnmatched && !placeable(out, known)) { count(skipped, r.name); continue; }
       if (!insertAt(out, known, fx, r.position ?? Number.MAX_SAFE_INTEGER)) appended++;
-      carried(next[records.indexOf(r)], fx.id, at);
+      carried(next[all!.indexOf(r)], fx.id, at);
       count(added, r.name);
       changed = true;
     }
@@ -165,42 +173,49 @@ export function reevaluateNative(p: Project, opts: RecoveryOptions = {}): Recove
   const carried = (r: NativeRecord, id: string, at: number): void => {
     r.mapped = id;
     r.recovered = true;
+    if (standIns) { r.standIn = true; return; }
     const ident = r.kind === 'video-fx' ? videoFxIdentity(r.layout ?? '', r.plugin) : null;
-    const read = readingOf(notes.slice(at), !!ident && (ident.source === 'inferred' || (r.layout !== 'ofx' && !!legacyKind(r.plugin) && !COMPARED.has(ident.sandbox ?? ''))));
+    const read = readingOf(notes.slice(at), !!ident && (ident.source === 'inferred' || (r.layout !== 'ofx' && !!legacyKind(r.plugin) && !comparedPlugin(r.plugin, ident.sandbox ?? ''))));
     if (read) r.read = read; else delete r.read;
   };
 
   const mapVideo = (r: NativeRecord): Effect | null => {
+    if (standIns) { const kind = standIns.get(r.plugin); return kind && isEffectKind(kind) ? { ...createEffect(kind), bypass: !!r.bypass } as Effect : null; }
     const ident = videoFxIdentity(r.layout ?? '', r.plugin);
     if (!ident.sandbox) return null;
     return mapVideoFx(fromRecord(r), ident.sandbox, notes);
   };
-  const videoKnown = (r: NativeRecord) => !!videoFxIdentity(r.layout ?? '', r.plugin).sandbox;
+  const videoKnown = (r: NativeRecord) => standIns ? isEffectKind(standIns.get(r.plugin) ?? '') : !!videoFxIdentity(r.layout ?? '', r.plugin).sandbox;
   const mapAudio = (r: NativeRecord): AudioEffect | null => {
+    if (standIns) { const kind = audioStandIn(r); return kind ? { ...createAudioEffect(kind), bypass: !!r.bypass } as AudioEffect : null; }
     if (r.layout === UNREAD_ITEM) return null; // its data is the item as stored, not settings
     const n = fromRecord(r);
     return n.data ? mapAudioFx(r.plugin, n.data, !!r.bypass, notes) : null;
   };
+  const audioStandIn = (r: NativeRecord): AudioEffectKind | null => { const kind = standIns?.get(r.plugin) ?? ''; return isAudioEffectKind(kind) ? kind : null; };
+  const audioKnown = (r: NativeRecord) => (standIns ? audioStandIn(r) : audioFxKind(r.plugin));
 
   const tracks = p.tracks.map((t): Track => {
     let track = t;
     if (t.type === 'video') {
       const r = carry(t.videoEffects, t.native?.records, 'video-fx', mapVideo, videoKnown);
       if (r) track = { ...track, videoEffects: r.chain, native: { ...track.native, records: r.records } };
-      track = carryCompositor(track);
+      const q = carry(t.postEffects, track.native?.records, 'video-fx', mapVideo, videoKnown, true);
+      if (q) track = { ...track, postEffects: q.chain, native: { ...track.native, records: q.records } };
+      if (!standIns) track = carryCompositor(track);
     } else {
-      const r = carry(t.audioEffects, t.native?.records, 'audio-fx', mapAudio, (x) => { const k = audioFxKind(x.plugin); return !!k && !EVENT_ONLY_AUDIO_FX.includes(k); });
+      const r = carry(t.audioEffects, t.native?.records, 'audio-fx', mapAudio, (x) => { const k = audioKnown(x); return !!k && !EVENT_ONLY_AUDIO_FX.includes(k); });
       if (r) track = { ...track, audioEffects: r.chain, native: { ...track.native, records: r.records } };
     }
     const events = track.events.map((e): TimelineEvent => {
       if (e.type === 'audio') {
         if (!e.native?.records?.length) return e;
-        const r = carry((e as AudioEvent).effects, e.native.records, 'audio-fx', mapAudio, (x) => !!audioFxKind(x.plugin));
+        const r = carry((e as AudioEvent).effects, e.native.records, 'audio-fx', mapAudio, (x) => !!audioKnown(x));
         return r ? { ...e, effects: r.chain, native: { ...e.native, records: r.records } } : e;
       }
       // A masked event may have no effect records at all: masks are recovered on their own.
-      const v = e.native?.records?.length ? carryEvent(carryGenerator(e as VideoEvent)) : (e as VideoEvent);
-      return carryMask(v);
+      const v = e.native?.records?.length ? carryEvent(standIns ? (e as VideoEvent) : carryGenerator(e as VideoEvent)) : (e as VideoEvent);
+      return standIns ? v : carryMask(v);
     });
     return events.some((e, i) => e !== track.events[i]) ? { ...track, events } : track;
   });
@@ -358,4 +373,38 @@ export function recoverableCount(p: Project): number {
     }
   }
   return n;
+}
+
+/**
+ * The effects put where kept plug-ins were (`standIns`), taken out again (0.4.0): the plug-in's records are kept,
+ * not rendered, as the import left them, and everything else in the chains stays where it is.
+ */
+export function resetStandIns(p: Project, plugin: string): { project: Project; taken: number } {
+  let taken = 0;
+  const clean = (records: readonly NativeRecord[] | undefined): { out: <F extends { id: string }>(chain: readonly F[] | undefined) => F[]; records: NativeRecord[] } | null => {
+    const ids = new Set((records ?? []).filter((r) => r.plugin === plugin && r.mapped && r.standIn).map((r) => r.mapped!));
+    if (!ids.size) return null;
+    return {
+      out: (chain) => { const left = (chain ?? []).filter((f) => !ids.has(f.id)); taken += (chain?.length ?? 0) - left.length; return left; },
+      records: records!.map((r) => { if (!r.mapped || !ids.has(r.mapped)) return r; const { mapped: _m, recovered: _r, standIn: _s, ...kept } = r; return kept; }),
+    };
+  };
+  const tracks = p.tracks.map((t): Track => {
+    let track = t;
+    const own = clean(t.native?.records);
+    if (own) track = { ...track, ...(t.type === 'video' ? { videoEffects: own.out(t.videoEffects), ...(t.postEffects ? { postEffects: own.out(t.postEffects) } : {}) } : { audioEffects: own.out(t.audioEffects) }), native: { ...track.native, records: own.records } };
+    const events = track.events.map((e): TimelineEvent => {
+      const r = clean(e.native?.records);
+      if (!r) return e;
+      const chain = (e.effects ?? []) as readonly (Effect | AudioEffect)[];
+      const left = r.out(chain);
+      const next = { ...e, effects: left, native: { ...e.native!, records: r.records } } as TimelineEvent;
+      if (e.type === 'video' && e.panCropIndex && next.type === 'video') { const at = left.filter((f) => chain.indexOf(f) < e.panCropIndex!).length; if (at) next.panCropIndex = at; else delete next.panCropIndex; }
+      return next;
+    });
+    return events.some((e, i) => e !== track.events[i]) ? { ...track, events } : track;
+  });
+  const out = clean(p.native?.records);
+  const project = { ...p, tracks, ...(out ? { outputEffects: out.out(p.outputEffects), native: { ...p.native!, records: out.records } } : {}) };
+  return { project, taken };
 }

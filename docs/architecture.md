@@ -524,3 +524,41 @@ the chosen colors before the program loads (a small copy in localStorage, colors
 **Fingers** (`ui/fingers.ts`). `enableFingers` sits in front of a canvas's own pointer handlers: one
 finger is held back until it moves or lifts and is then passed on as synthetic pointer events with its
 own id; a second finger undoes what was begun and zooms. So the editors' gesture code is the mouse's.
+
+## 0.4.0
+
+**3D Source Alpha** (`core/space.ts`, `render/compositor.ts`). A track or a parent in this mode has a box in space
+(`motion3d`, `parentMotion3d`): place, size, orientation, rotation and the point it turns about, in frame heights.
+`core/compositing.ts` gathers neighbours in 3D into one space; the compositor draws their pictures as quads with
+perspective-correct sampling and cuts them against each other pixel by pixel, nearest last, so tracks pass through one
+another. A flat parent draws its group first, as VEGAS does. The 2D motion is kept beside it, never mixed in.
+`ui/spaceWorkspace.ts` is the window's workspace: its views are drawn by the CPU from the same matrices; its own
+point of view never reaches the project.
+
+**Native stretch methods** (`core/veg/nativeStretch.ts`) translate a record's numbers to `core/stretch.ts` settings and say
+how sure that is. Re-evaluate gives them to projects imported before (`revise.ts`), from what they kept.
+
+**Effects for plug-ins** (`core/effects040*.ts`, `render/shaders040.ts`, `core/audioFx040.ts`) are passes like those of
+0.2.6, with a CPU reference each. `core/veg/newblue.ts` reads NewBlue's DirectX records into them. A layout's
+`near` says how the drawing compares with VEGAS's render, and `quiet` that the render shows nothing of it: then the
+effect goes in switched off.
+
+**Plug-in identities** (`core/plugins/`). `compat.ts` answers for one identity: name, maker, format, which effect of
+SandBox's runs for it, whether its settings are read, what that rests on. Only whole ids count, never parts of a
+name. "Verified" is given only where the drawing was compared with VEGAS's. `pe.ts` reads a picked file's headers,
+exports and version in small checked pieces; nothing is run, kept or sent, and no file is looked for. An effect the
+person puts in a kept plug-in's place goes through `reevaluateNative` with `standIns`, so it lands at the native
+position; the record says `mapped` and `standIn`, which is all `resetStandIns` needs to take it out later. The
+manager's window and lists are a chunk of their own, fetched when first opened (`ui/openPlugins.ts`).
+
+**Movies browsers do not decode** (`media/mov/`). Mediabunny reads every MOV; for ProRes it names the codec, for
+Animation and PNG none. `boxes.ts` reads the sample description, `decoders.ts` gives such a track a codec of
+SandBox's and registers a Mediabunny decoder for it, so seeking, caches, thumbnails and renders are the same as for
+any file. Frames are decoded in up to four workers, closed when idle. ProRes is C compiled to 11 kB of
+WebAssembly (`prores.c`, `build.sh`), which writes RGBA with one rounding; Animation and PNG are TypeScript. Colors
+stay straight: `asset.alpha` or what the file states decides how the compositor uploads them (`LayerInput.matte`), and
+where the reading is not straight the bytes go to the GPU as they are, because a VideoFrame's pass through the
+browser's own premultiplying.
+
+**Windows Media** is only named (`media/asf.ts`). A working prototype that decodes it with FFmpeg compiled to
+WebAssembly is on the branch `v0.4.0-wmv-prototype`, waiting for the owner's decision on the dependency.

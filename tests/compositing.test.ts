@@ -42,6 +42,9 @@ test('every mode: opaque pixels follow the defining formula, independently writt
     subtract: [0.5, 0, 0],
     // VEGAS: the difference, squared (0.1.5).
     'difference-squared': [0.25, 0.09, 0.5625],
+    // A place in space, not another way to mix: as Source Alpha.
+    'source-alpha-3d': [0.2, 0.6, 0.9],
+    'difference-2': [0.5, 0.3, 0.75],
   };
   for (const m of COMPOSITE_MODES) {
     const out = compositePixel(m, top, under);
@@ -73,6 +76,13 @@ test('partial alpha follows the W3C general formula for separable modes', () => 
     return top[i] * (1 - da) + under[i] * (1 - sa) + sa * da * (cb + cs - cb * cs);
   });
   close(out, [...exp, sa + da * (1 - sa)], 1e-12);
+});
+
+test('Difference (0.4.0) takes the picture away as dark as its opacity makes it; the one before mixes the result', () => {
+  const below = pre([0.4, 0.5, 0.9], 1);
+  const top = pre([0.8, 0.2, 0.9], 0.5);
+  close(compositePixel('difference-2', top, below), [0, 0.4, 0.45, 1], 1e-12);
+  close(compositePixel('difference', top, below), [0.4, 0.4, 0.45, 1], 1e-12);
 });
 
 test('Multiply (Mask): white keeps, black hides (to transparency), transparency leaves; level softens the mask', () => {

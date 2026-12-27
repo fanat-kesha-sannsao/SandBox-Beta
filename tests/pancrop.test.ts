@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PanCrop } from '../src/core/model.ts';
-import { addKey, defaultPanCrop, defaultPanState, evalPan, fromObject, mapToFrame, mapToSource, moveKey, placement, removeKey, setKeyInterp, setPanAt, toObject, type PanState } from '../src/core/pancrop.ts';
+import { addKey, defaultPanCrop, defaultPanState, evalPan, fromObject, mapToFrame, mapToSource, moveKey, objectCorners, placement, removeKey, setKeyInterp, setPanAt, showsAt, toObject, type PanState } from '../src/core/pancrop.ts';
 
 const FRAME: [number, number] = [1920, 1080];
 const close = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ ${b}`);
@@ -230,4 +230,71 @@ test('replaced media: the same aspect ratio frames identically, another aspect f
   const edited = writePanAt(pc, 0, { ...panAt(pc, 0, tall), x: 10 }, tall);
   close(panAt(edited, 0, tall).x, 10);
   close(edited.keys[0].y, s.y);
+});
+
+// 0.4.0: flips with Stretch to fill frame off (a user's report: Flip Horizontal did nothing there).
+const windowed = (s: Partial<PanState>, src: [number, number], keep = true) => {
+  const state = { ...defaultPanState(src, FRAME), w: src[0], h: src[1], ...s } as PanState;
+  return { state, pl: placement(state, src, FRAME, keep, false) };
+};
+
+test('fill off: a flip mirrors the whole picture in place, on either axis and both', () => {
+  for (const src of [[1280, 720], [640, 480], [720, 1280]] as [number, number][]) for (const keep of [true, false]) {
+    const { pl: plain } = windowed({}, src, keep);
+    for (const [flipH, flipV] of [[true, false], [false, true], [true, true]]) {
+      const { pl } = windowed({ flipH, flipV }, src, keep);
+      plain.clip.forEach((v, i) => close(pl.clip[i], v));
+      for (const [u, v] of [[0.1, 0.2], [0.5, 0.5], [0.93, 0.71]]) {
+        const [x, y] = [plain.clip[0] + u * (plain.clip[2] - plain.clip[0]), plain.clip[1] + v * (plain.clip[3] - plain.clip[1])];
+        const [qx, qy] = mapToSource(pl, x, y);
+        close(qx, (flipH ? 1 - u : u) * src[0]); close(qy, (flipV ? 1 - v : v) * src[1]);
+      }
+      // No footprint of an upright picture: the pixel-edge mapping (projects placed as VEGAS's) must not be used on it.
+      assert.equal(pl.rect, undefined);
+    }
+  }
+});
+
+test('fill off: an off-center or turned box keeps its place and mirrors what it shows about its center', () => {
+  const src: [number, number] = [1280, 720];
+  for (const rotation of [0, 90, 180, 30, -115.5]) {
+    const box = { x: 400, y: 250, w: 320, h: 200, rotation };
+    const { pl: a } = windowed(box, src);
+    const { pl: b } = windowed({ ...box, flipH: true }, src);
+    const { pl: c } = windowed({ ...box, flipV: true }, src);
+    assert.deepEqual(b.box, a.box);
+    const inside = (pl: typeof a, x: number, y: number) => showsAt(pl, x, y);
+    for (let x = 5; x < 1920; x += 37) for (let y = 5; y < 1080; y += 31) {
+      const [qx, qy] = mapToSource(a, x, y);
+      assert.equal(inside(b, x, y), inside(a, x, y), `${rotation}° ${x},${y}`);
+      assert.equal(inside(c, x, y), inside(a, x, y));
+      const [fx, fy] = mapToSource(b, x, y);
+      close(fx, 800 - qx); close(fy, qy);
+      close(mapToSource(c, x, y)[1], 500 - qy);
+    }
+  }
+});
+
+test('fill off: an edge crop is taken off the source, so a flip carries it to the other side', () => {
+  const src: [number, number] = [1920, 1080];
+  const { pl } = windowed({ flipH: true, crop: [0.25, 0, 0, 0] }, src);
+  assert.ok(showsAt(pl, 100, 500));
+  assert.ok(!showsAt(pl, 1920 - 100, 500));
+  const [qx] = mapToSource(pl, 100, 500);
+  close(qx, 1820);
+});
+
+test('fill off: the preview handles hold the window, and give the same state back', () => {
+  const src: [number, number] = [640, 480];
+  const s: PanState = { ...defaultPanState(src, FRAME), x: 200, y: 210, w: 180, h: 90, rotation: 25, flipH: true };
+  const o = toObject(s, src, FRAME, true, false);
+  const back = fromObject(o, s, src, FRAME, true, false);
+  for (const k of ['x', 'y', 'w', 'h', 'rotation'] as const) close(back[k], s[k]);
+  assert.equal(back.flipH, true);
+  const pl = placement(s, src, FRAME, true, false);
+  const [cx, cy] = [o.x, o.y];
+  for (const [x, y] of objectCorners(s, src, FRAME, true, false)) {
+    assert.ok(showsAt(pl, cx + (x - cx) * 0.98, cy + (y - cy) * 0.98));
+    assert.ok(!showsAt(pl, cx + (x - cx) * 1.02, cy + (y - cy) * 1.02));
+  }
 });

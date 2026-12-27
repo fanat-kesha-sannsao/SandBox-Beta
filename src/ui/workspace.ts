@@ -21,6 +21,7 @@ import { editItems, pasteAttributesItem, selectItems, switchItems } from './even
 import { aboutDialog, eventPropertiesDialog, exportDialog, mediaGroupPropertiesDialog, mediaPropertiesDialog, modal, pasteRepeatDialog, relinkDialog, replaceMediaDialog, settingsDialog, shortcutsDialog, timeSelectionDialog } from './dialogs.ts';
 import { ChainWindow } from './chainWindow.ts';
 import { importReportDialog, recoveryDialog } from './importReport.ts';
+import { openPluginManager } from './openPlugins.ts';
 import { VegFormatError } from '../core/veg/riff.ts';
 import { ExternalPreview } from './externalPreview.ts';
 import { transitionWindow } from './transitionWindow.ts';
@@ -137,6 +138,7 @@ export class Workspace {
         { label: 'Locate Missing Media…', run: () => relinkDialog(app), disabled: !app.missingAssets().length },
         { label: 'Native Compatibility Report…', title: 'The original import findings and the project\'s current compatibility', run: () => importReportDialog(app, app.importReport), disabled: !app.importReport && !app.project.native },
         { label: 'Re-evaluate Native Compatibility…', run: () => recoveryDialog(app), title: 'Native effects this project keeps without rendering become SandBox effects where SandBox has them now (one undo step)' },
+        { label: 'Plugin Manager…', run: () => openPluginManager(app), title: 'The plug-ins this project names and what SandBox does for each; check what a plug-in file is' },
         null,
         { label: 'Render As…', key: 'Ctrl+M', run: () => exportDialog(app) },
         { label: 'Render Time Selection…', run: () => exportDialog(app, true), disabled: !app.timeSelection },
@@ -222,6 +224,7 @@ export class Workspace {
         const ruler = rulerOf(s);
         return [
           settingsItem,
+          { label: 'Plugin Manager…', run: () => openPluginManager(app), title: 'The plug-ins this project names and what SandBox does for each; check what a plug-in file is' },
           null,
           { label: 'Quantize to Frames', key: 'Alt+F8', checked: pr.quantize, run: flip('quantize') },
           { label: 'Free Audio-Only Edits (no frame quantizing)', checked: pr.audioOnlyFree, run: flip('audioOnlyFree'), title: 'Audio-only moves, trims and fades land on samples even with Quantize to Frames on' },

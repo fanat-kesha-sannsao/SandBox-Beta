@@ -11,13 +11,14 @@
 
 import type { Effect } from './effects.ts';
 import type { Id, Project, Track, VideoEvent } from './model.ts';
-import { compositingFamily } from './compositing.ts';
+import { compositingFamily, inSpace } from './compositing.ts';
 
-/** A track on its own: shown, not soloed, at the top level, without the compositing that comes after its picture. */
+/** A track on its own: shown, not soloed, at the top level, without the compositing that comes after its picture. One in 3D stays in its place in space. */
 function alone(t: Track, depth = 0): Track {
   const { compositeMode: _m, parentMode: _pm, compositor: _c, parentMotion: _pmo, ...rest } = t;
   const d = (t.compositeDepth ?? 0) - depth;
-  return { ...rest, mute: false, solo: false, ...(d > 0 ? { compositeDepth: d } : { compositeDepth: undefined }) } as Track;
+  const space = inSpace(t.compositeMode) && (!t.compositor || t.compositor.bypass) ? { compositeMode: t.compositeMode } : {};
+  return { ...rest, ...space, mute: false, solo: false, ...(d > 0 ? { compositeDepth: d } : { compositeDepth: undefined }) } as Track;
 }
 
 const before = (chain: readonly Effect[] | undefined, fxId: Id): Effect[] | null => {

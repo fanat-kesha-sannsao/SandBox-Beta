@@ -68,7 +68,7 @@ test('Every 0.2.6 audio effect: an identity, a place in the catalogue, presets i
     assert.throws(() => parseProjectFile(JSON.stringify(old)), /kind/, `${kind} is not in format 11`);
   }
   assert.ok(presets > 350, `${presets} factory presets`);
-  assert.equal(AUDIO_EFFECT_KINDS.length, 51);
+  assert.equal(AUDIO_EFFECT_KINDS.length, 54);
 });
 
 const PROCESSED = AUDIO_KINDS_026.filter((k) => !STRETCHES_026.includes(k));

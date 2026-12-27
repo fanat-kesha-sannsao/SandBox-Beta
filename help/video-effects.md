@@ -1,6 +1,6 @@
 # Video effects, Pan/Crop and compositing
 
-This is where a plain cut turns into an actual edit: effects, zooms, masks, picture-in-picture, layering and transitions. SandBox has 74 Video FX, 25 transitions, 8 media generators, 15 compositing modes and 3 custom compositors, and almost every setting can be keyframed. The full list with a line about each one is in the [Reference](reference:components); this chapter explains how the pieces fit together, because *where* an effect sits changes what it does.
+This is where a plain cut turns into an actual edit: effects, zooms, masks, picture-in-picture, layering and transitions. SandBox has 83 Video FX, 25 transitions, 8 media generators, 16 compositing modes and 3 custom compositors, and almost every setting can be keyframed. The full list with a line about each one is in the [Reference](reference:components); this chapter explains how the pieces fit together, because *where* an effect sits changes what it does.
 
 ## Where effects can go
 
@@ -38,9 +38,23 @@ On a touch screen the keyframe view has a **Select** button: with it on, tapping
 
 Pan/Crop decides which part of the source fills the frame: zoom, move, rotate and flip. The Pan/Crop window has a large workspace with its own zoom, a box with eight handles and a rotation handle, typed properties for exact values, **Lock box aspect** (Shift inverts it while dragging) and the current source frame behind it. Each change at the cursor becomes a keyframe on the Position lane. You can also do quick edits right on the **Video Preview**: the selected video event under the cursor shows its box there, and dragging it edits the same Pan/Crop.
 
+Flipping (**Flip horizontal**, **Flip vertical**) works with **Stretch to fill frame** on or off. With it off, what mirrors is the picture inside the part of the frame the event covers; the event stays where it is. Versions before 0.4.0 did not show a flip with it off, so projects saved by them open with those flips unticked, looking as they did; tick them again, or use *Re-evaluate Native Compatibility* with the original `.veg`.
+
 ## Masks
 
 Switch the Pan/Crop window to **Mask** mode to cut shapes out of the picture. Draw with the **pen** (click for corners, drag for curves, close the path to make it cut), or start from a **rectangle** or **ellipse**. Anchors can be dragged, added and removed, and their tangents made smooth, corner or split. Without a keyboard, **Add points**, **Split**, **Even** and **Centered** beside the tools do what Shift, Alt and Ctrl do with a mouse. A mask can be positive or negative, have its own opacity, feather inwards, outwards or both, and be moved, scaled and rotated as a whole; one event can hold several paths. Masks have their own keyframe lane, so they can follow something moving. **Apply to FX** limits the event's effects to the masked area instead of cutting the picture, which is how you blur a face or recolor one object.
+
+## Effects for looks that plug-ins usually make
+
+Nine effects cover what people normally install a plug-in for. They are SandBox's own, so they work in any browser that runs the editor, and in renders:
+
+- **Film Look:** an old film's color, scratches, dust, grain, flicker and a gate that shakes.
+- **Motion Blur**, **Zoom Blur** and **Spin Blur:** smears in a direction, toward a point, or around one.
+- **Dream Glow:** a soft, bright haze over the picture.
+- **Warp:** the picture pushed around by its own colors. **Ripple:** waves that travel across it.
+- **Earthquake:** jolts and shakes. **Shear Energy:** bands of the picture torn sideways.
+
+What moves by chance in them (scratches, jolts, shakes) is the same every time you play it, so a render looks like the preview.
 
 ## Color Corrector (Secondary)
 
@@ -57,9 +71,25 @@ Projects that used SandBox's earlier Color Corrector (Secondary) still look as t
 
 The **Picture in Picture** effect puts an event in a box anywhere on screen; while its window is open, its handles replace the Pan/Crop box on the preview. For moving a whole track, use **Track Motion…** from the track menu: a workspace with the project frame and a box you move, resize and rotate (with a movable rotation center), typed values, and three lanes for **Position**, **2D Shadow** and **2D Glow**. On a compositing parent, **Parent Motion…** moves the whole group at once.
 
+## 3D Source Alpha: tracks in space
+
+Set a track's **Compositing Mode** to **3D Source Alpha** and it stops being a flat layer: it becomes a picture standing in space, seen by a camera. You can move it toward you or away, turn it around any axis, and tracks can pass in front of, behind and even *through* each other, because the depth is real and not just the order of the tracks.
+
+Open **Track Motion…** on such a track and the window changes to a 3D one:
+
+- **Four views** at once (Top, Left, Front and Perspective), or one at a time with **Views**. Drag a picture to move it, its corners to size it, the arrows to move it along one axis and the rings to turn it. The cross is the point it turns around.
+- **Exact numbers** for everything: Position X, Y and Z, Width and Height, Orientation, Rotation and Rotation offset on all three axes. A larger **Position Z** is farther away.
+- **Lock buttons** keep an axis from changing while you drag, and **Ctrl**, **Shift** and **Alt** do what they do in the 2D window. On a touch screen those keys are buttons.
+- In the **Perspective** view you can turn your own point of view to look around. That changes only the view in this window; the camera of the render stays where it is.
+- Keyframes and presets work as in 2D. The 2D motion of the track is kept, unused, in case you go back.
+
+A **parent track** can be in 3D too. When its **Parent Composite Mode** is 3D Source Alpha, **Parent Motion…** moves the whole group in space, and children that are in 3D keep their own places inside it. If the parent is flat, the group is drawn into a flat picture first, like VEGAS does.
+
+Two things to know: only tracks that are 3D and next to each other share one space (a flat track between them separates them), and a track in 3D has no 2D Shadow or Glow.
+
 ## Compositing and parent tracks
 
-Tracks are stacked: what a track shows is laid over the tracks below it. **Compositing Mode** in the track menu decides how: Source Alpha (normal, using transparency), Cut, Multiply (Mask), Darken, Burn, Add, Screen, Lighten, Dodge, Overlay, Hard Light, Soft Light, Difference, Subtract and Difference Squared. **Make Compositing Parent** turns a track into the parent of the tracks indented below it, so they are composited together first and the group is then blended as one, with its own **Parent Composite Mode** and Parent Motion. That is the key to masks made from other tracks and to layered effects.
+Tracks are stacked: what a track shows is laid over the tracks below it. **Compositing Mode** in the track menu decides how: Source Alpha (normal, using transparency), Cut, Multiply (Mask), Darken, Burn, Add, Screen, Lighten, Dodge, Overlay, Hard Light, Soft Light, Difference, Subtract, Difference Squared and [3D Source Alpha](#3d-source-alpha-tracks-in-space). **Make Compositing Parent** turns a track into the parent of the tracks indented below it, so they are composited together first and the group is then blended as one, with its own **Parent Composite Mode** and Parent Motion. That is the key to masks made from other tracks and to layered effects.
 
 The **Compositors** tab adds three custom compositors: **Displacement Map**, **Height Map** and **Bump Map**. Drag one onto a video track (or double-click it with a track active) and the track's picture *guides* what is below it instead of being drawn over it, for example warping the lower tracks by the brightness of this one. **Custom Compositor Settings…** in the track menu edits it.
 

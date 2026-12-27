@@ -45,6 +45,7 @@ import { type Channels, type ParamDef, type Params, animatable, paramsAt, saniti
 import { TICKS_PER_SECOND, type Ticks } from './time.ts';
 import { AUDIO_INFO_025, applyAmplitudeModulation, applyLinearEq, applySimpleDelay, drawnFilter, peqAhead, peqFilter, simpleDelayHistory, type AmplitudeModulationParams, type GapperParams, type ParametricEqParams, type SimpleDelayParams } from './audioFx025.ts';
 import { AUDIO_INFO_026, AUDIO_KINDS_026, STRETCHES_026, isAudio026, type AudioKind026, KEPT_FOR_VEGAS } from './audioFx026Info.ts';
+import { AUDIO_INFO_040, AUDIO_KINDS_040, NEUTRAL_040, history040, isAudio040, run040, type AudioKind040 } from './audioFx040.ts';
 import { NEUTRAL_026, ahead026, graphicTarget, history026, isGraphicEq, run026 } from './audioFx026.ts';
 import { AUDIO_KINDS_027, CORRECTS_027, STAGE_PERIODS, applyChorus2, applyDistortion2, applyFlange2, history027, isAudio027, type AudioKind027, type Chorus2 } from './audioFx027.ts';
 import { syncDefaults, syncDefs } from './tempo.ts';
@@ -87,6 +88,7 @@ export type AudioEffect = Instance<'gain', GainParams> | Instance<'pan', PanPara
   | Instance<'distortion', DistortionParams> | Instance<'express-distortion', ExpressDistortionParams> | Instance<'pitch-shift-fx', PitchShiftParams>
   | Instance<'track-gate', GateParams> | Instance<'track-compressor', CompressorParams> | Instance<'track-eq', TrackEqParams>
   | { [K in AudioKind026]: Instance<K, Params> }[AudioKind026]
+  | { [K in AudioKind040]: Instance<K, Params> }[AudioKind040]
   | Instance<'express-distortion-2', ExpressDistortionParams> | Instance<'chorus-2', ChorusParams> | Instance<'express-chorus-2', ExpressChorusParams> | Instance<'express-flange-2', ExpressFlangeParams>;
 export type AudioEffectKind = AudioEffect['kind'];
 
@@ -309,6 +311,7 @@ const BASE_INFO: Record<Exclude<AudioEffectKind, AudioKind027>, AudioEffectInfo>
   },
   ...AUDIO_INFO_025,
   ...(AUDIO_INFO_026 as Record<AudioKind026, AudioEffectInfo>),
+  ...(Object.fromEntries(AUDIO_KINDS_040.map((k) => { const { name, params, defaults } = AUDIO_INFO_040[k]; return [k, { name, params, defaults }]; })) as unknown as Record<AudioKind040, AudioEffectInfo>),
 };
 
 /** Every audio effect; a corrected one has the controls of the one it replaces, which says which version it is from. */
@@ -465,6 +468,7 @@ export function neutralEffect(fx: AudioEffect): boolean {
   if (fx.kind === 'parametric-eq') return fx.params.amount === 0 && fx.params.output === 0 && !animated(['amount', 'output']);
   if (fx.kind === 'simple-delay' || fx.kind === 'amplitude-modulation') return fx.params.dry === 0 && fx.params.wet <= -80 && !animated(['dry', 'wet']);
   if (isAudio026(fx.kind)) { const rest = NEUTRAL_026[fx.kind]; return !!rest && rest.at(fx.params as Params) && !animated(rest.ids); }
+  if (isAudio040(fx.kind)) { const rest = NEUTRAL_040[fx.kind]; return rest.at(fx.params as Params) && !animated(rest.ids); }
   if (fx.kind === 'reverb') return fx.params.dry === 0 && fx.params.wet <= -80 && fx.params.early <= -80 && !animated(['dry', 'wet', 'early']);
   return false;
 }
@@ -482,7 +486,7 @@ const LEGACY_MEMORY = new Set<AudioEffectKind>(['eq', 'distortion', 'track-gate'
 /** 0.2.4's effects with memory: each states how long its memory lasts (`effectHistory`). */
 const LONG_MEMORY = new Set<AudioEffectKind>(['chorus-2', 'express-chorus-2', 'express-flange-2', 'reverb', 'smooth-enhance', 'chorus', 'express-delay', 'express-chorus', 'express-flange', 'amplitude-modulation', 'simple-delay', 'parametric-eq',
   // 0.2.6: all but the two that only follow the clock.
-  ...AUDIO_KINDS_026.filter((k) => k !== 'express-stutter' && k !== 'express-amplitude-modulation' && !STRETCHES_026.includes(k))]);
+  ...AUDIO_KINDS_026.filter((k) => k !== 'express-stutter' && k !== 'express-amplitude-modulation' && !STRETCHES_026.includes(k)), ...AUDIO_KINDS_040]);
 export const LEGACY_HISTORY = 1;
 /** The longest history a chain is given (seconds): memory older than this is treated as gone. */
 export const MAX_HISTORY = 60;
@@ -500,7 +504,7 @@ function historyOf(fx: AudioEffect, q: Params): number {
     case 'simple-delay': return simpleDelayHistory(q);
     // Half of its filter, at the lowest sample rate a project has (8 kHz).
     case 'parametric-eq': case 'graphic-eq': case 'express-graphic-eq': return peqAhead(q.accuracy) / 8000;
-    default: return isAudio027(fx.kind) ? history027(fx.kind, q) : isAudio026(fx.kind) ? history026(fx.kind, q) : 0;
+    default: return isAudio040(fx.kind) ? history040(fx.kind, q) : isAudio027(fx.kind) ? history027(fx.kind, q) : isAudio026(fx.kind) ? history026(fx.kind, q) : 0;
   }
 }
 
@@ -564,6 +568,7 @@ const BRANCHES: Partial<Record<AudioEffectKind, readonly string[]>> = {
   'parametric-eq': ['style', 'accuracy'], 'graphic-eq': ['accuracy'], 'express-graphic-eq': ['accuracy'], dither: ['depth', 'noise', 'shaping'], 'resonant-filter': ['type', 'filterOrder'],
   'multi-band-dynamics': ['b1type', 'b2type', 'b3type', 'b4type'], 'wave-hammer': ['scan', 'lookAhead', 'maxLookAhead'], 'studio-gate': ['hold', 'lookAhead', 'filterType'], 'studio-limiter': ['attack'],
   'tube-stage': ['stages', 'class'], 'studio-compressor': ['filterType'], phaser: ['stages'], 'chorus-flanger': ['mode'], 'studio-reverb': ['mode'], 'stereo-delay': ['mode'],
+  vocoder: ['bands', 'chord'],
 };
 const BRANCH_FADE = 0.01;
 /** A gliding number's values are taken this many samples apart, on the project's sample grid. */
@@ -760,7 +765,8 @@ function applyLong(fx: AudioEffect, start: number, frames: number, tps: number, 
     case 'parametric-eq': applyLinearEq((s) => peqFilter(at(s), sr), !!fx.anim, start, l, r); return;
     case 'graphic-eq': case 'express-graphic-eq': applyLinearEq((s) => graphicFilter(fx.kind, at(s), sr), !!fx.anim, start, l, r); return;
     default:
-      if (isAudio026(fx.kind)) run026(fx.kind, { sr, start, l, r, step, first: at(start), phase: (rate) => lfoPhase(fx, '', start, tps, rate) });
+      if (isAudio040(fx.kind)) run040(fx.kind, { sr, start, l, r, step, first: at(start), phase: (rate, name = '') => lfoPhase(fx, '', start, tps, rate, name) });
+      if (isAudio026(fx.kind)) run026(fx.kind, { sr, start, l, r, step, first: at(start), phase: (rate, name = '') => lfoPhase(fx, '', start, tps, rate, name) });
   }
 }
 

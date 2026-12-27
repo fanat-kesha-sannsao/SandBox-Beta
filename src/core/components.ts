@@ -21,8 +21,10 @@ import type { Interp } from './anim.ts';
 import { EFFECT_INFO, isRetired, type EffectKind } from './effects.ts';
 import { AUDIO_EFFECT_INFO, isRevisedAudio, type AudioEffectKind } from './audioEffects.ts';
 import { AUDIO_PRESETS_025 } from './audioFx025.ts';
+import { AUDIO_INFO_040, AUDIO_KINDS_040 } from './audioFx040.ts';
 import { AUDIO_INFO_026, AUDIO_KINDS_026, AUDIO_PRESETS_026 } from './audioFx026Info.ts';
 import { VIDEO_026 } from './components026.ts';
+import { VIDEO_040 } from './components040.ts';
 import { GENERATOR_INFO, TEST_PATTERNS, type GeneratorKind } from './generators.ts';
 import { COMPOSITOR_INFO, compositorComponentId, type CompositorKind } from './compositors.ts';
 import type { ParamDef, Params } from './params.ts';
@@ -548,6 +550,7 @@ const BASE: readonly Component[] = [
     { name: 'Mad wah', params: { effect: 'wah', rate: 20, depth: 1, mix: 1 } },
     { name: 'Tremolo wah', params: { effect: 'wah', rate: 15, depth: 0.25, mix: 0.5 } },
   ]),
+  ...AUDIO_KINDS_040.map((k) => afx(k, AUDIO_INFO_040[k].category, AUDIO_INFO_040[k].description, AUDIO_INFO_040[k].presets)),
   ...AUDIO_KINDS_026.map((k) => afx(k, AUDIO_INFO_026[k].category, AUDIO_INFO_026[k].description, AUDIO_PRESETS_026[k])),
   afx('amplitude-modulation', 'Modulation', 'The level follows a wave drawn on a graph, at a frequency or a note of the project\'s tempo; the right channel can run behind the left, and the modulated sound can be softened. VEGAS\'s Amplitude Modulation settings and factory presets; SandBox\'s own processing (not compared with VEGAS).', AUDIO_PRESETS_025['amplitude-modulation']),
   afx('simple-delay', 'Ambience', 'One echo, or many that fall 30 dB in the decay time; the times can follow the project\'s tempo. VEGAS\'s Simple Delay settings and factory presets; SandBox\'s own processing (not compared with VEGAS).', AUDIO_PRESETS_025['simple-delay']),
@@ -686,6 +689,7 @@ const BASE: readonly Component[] = [
 
 /** Every component. 0.2.6's video effects stand among the others by category; one that replaces an earlier one has its presets. */
 export const COMPONENTS: readonly Component[] = [
+  ...VIDEO_040.map((e) => fx(e.kind, e.category, e.description, e.presets)),
   ...VIDEO_026.map((e) => fx(e.kind, e.category, e.description, e.like ? BASE.find((c) => c.id === e.like)!.presets.filter((x) => x.name !== 'Default') : e.presets)),
   ...BASE,
 ];

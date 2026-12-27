@@ -35,8 +35,10 @@
  */
 
 import type { Project, Track } from './model.ts';
+import { IDENTITY34, spaceAt, spaceMatrix, type Mat34, type SpaceMotion } from './space.ts';
+import type { Ticks } from './time.ts';
 
-export const COMPOSITE_MODES = ['source-alpha', 'cut', 'multiply', 'darken', 'burn', 'add', 'screen', 'lighten', 'dodge', 'overlay', 'hard-light', 'soft-light', 'difference', 'subtract', 'difference-squared'] as const;
+export const COMPOSITE_MODES = ['source-alpha', 'cut', 'multiply', 'darken', 'burn', 'add', 'screen', 'lighten', 'dodge', 'overlay', 'hard-light', 'soft-light', 'difference', 'subtract', 'difference-squared', 'source-alpha-3d', 'difference-2'] as const;
 
 export type CompositeMode = (typeof COMPOSITE_MODES)[number];
 
@@ -53,9 +55,11 @@ export const COMPOSITE_LABELS: Record<CompositeMode, string> = {
   overlay: 'Overlay',
   'hard-light': 'Hard Light',
   'soft-light': 'Soft Light',
-  difference: 'Difference',
+  difference: 'Difference (0.3.4)',
   subtract: 'Subtract',
   'difference-squared': 'Difference Squared',
+  'source-alpha-3d': '3D Source Alpha',
+  'difference-2': 'Difference',
 };
 
 export const COMPOSITE_HELP: Record<CompositeMode, string> = {
@@ -71,16 +75,26 @@ export const COMPOSITE_HELP: Record<CompositeMode, string> = {
   overlay: 'Multiply on dark parts below, Screen on light ones.',
   'hard-light': 'Multiply or Screen by the picture\'s own darkness or lightness.',
   'soft-light': 'A softer Hard Light (W3C formula; not a VEGAS 18 mode).',
-  difference: 'The darker subtracted from the lighter.',
+  difference: 'As Difference before 0.4.0: a picture that is not opaque is mixed in by its opacity.',
   subtract: 'The picture\'s colors subtracted from what is below.',
   'difference-squared': 'The difference squared: gentler near black, stronger near white (VEGAS).',
+  'source-alpha-3d': 'The picture on a plane in space (Track Motion): 3D tracks next to one another cut through each other, a 2D track between them keeps them apart.',
+  'difference-2': 'The darker subtracted from the lighter; opacity and fades darken the picture first, as VEGAS does.',
 };
 
-/** The order modes are offered in (Difference Squared beside Difference; shader indices stay as listed above). */
-export const COMPOSITE_MENU: readonly CompositeMode[] = COMPOSITE_MODES.flatMap((m) => (m === 'difference-squared' ? [] : m === 'difference' ? [m, 'difference-squared' as const] : [m]));
+/** The order modes are offered in (3D Source Alpha first, Difference Squared beside Difference; shader indices stay as listed above). The Difference of older projects is kept for them and not offered. */
+export const COMPOSITE_MENU: readonly CompositeMode[] = COMPOSITE_MODES.flatMap((m) => (m === 'difference-squared' || m === 'source-alpha-3d' || m === 'difference-2' ? [] : m === 'source-alpha' ? ['source-alpha-3d' as const, m] : m === 'difference' ? ['difference-2' as const, 'difference-squared' as const] : [m]));
+
+/** The modes to offer a track: the menu's, with the one it has where that is no longer offered. */
+export const compositeChoices = (has: CompositeMode): readonly CompositeMode[] => (COMPOSITE_MENU.includes(has) ? COMPOSITE_MENU : [...COMPOSITE_MENU, has]);
 
 /** Modes that need project format 5 (SandBox 0.1.5). */
 export const V5_COMPOSITE_MODES: readonly CompositeMode[] = ['difference-squared'];
+/** Modes that need project format 17 (0.4.0). It is a place in space (`space.ts`), not a way to mix two pixels: what it draws is put over what is below as Source Alpha is. */
+export const V17_COMPOSITE_MODES: readonly CompositeMode[] = ['source-alpha-3d', 'difference-2'];
+
+/** Whether a mode puts a picture (or a parent's group) in space. */
+export const inSpace = (m: CompositeMode | undefined): boolean => m === 'source-alpha-3d';
 
 /** Index of each mode in the COMPOSITE shader. */
 export const COMPOSITE_INDEX: Record<CompositeMode, number> = Object.fromEntries(COMPOSITE_MODES.map((m, i) => [m, i])) as Record<CompositeMode, number>;
@@ -136,6 +150,11 @@ export function compositePixel(mode: CompositeMode, top: RGBA, under: RGBA): RGB
       break;
     case 'subtract':
       out = [Math.max(0, under[0] - top[0]), Math.max(0, under[1] - top[1]), Math.max(0, under[2] - top[2]), da];
+      break;
+    // The colors as they are after opacity, coverage and fades (premultiplied), one taken from the other: measured
+    // on the owner's VEGAS render at an opacity of 0.72 (32 dB; 17 dB where the opacity mixes the result instead).
+    case 'difference-2':
+      out = [Math.abs(under[0] - top[0]), Math.abs(under[1] - top[1]), Math.abs(under[2] - top[2]), sa + da * (1 - sa)];
       break;
     case 'cut':
       out = [under[0] * (1 - sa), under[1] * (1 - sa), under[2] * (1 - sa), da * (1 - sa)];
@@ -363,4 +382,26 @@ export function playingVideoTracks(p: Project): Set<string> {
   };
   visit(compositeTree(video, trackDepth));
   return out;
+}
+
+/**
+ * The other planes that share the space a track (or with `parent` its group) is placed in at `t`: its neighbours
+ * on the same level that lie in space, and between a parent's own picture and its children each other's. For
+ * showing them beside it while it is moved; each before what moves the whole group.
+ */
+export function spaceNeighbours(p: Project, id: string, parent: boolean, t: Ticks): Mat34[] {
+  const frame: [number, number] = [p.settings.width, p.settings.height];
+  const video = p.tracks.filter((x) => x.type === 'video');
+  const above = (i: number): number => { for (let k = i - 1; k >= 0; k--) if (trackDepth(video[k]) < trackDepth(video[i])) return k; return -1; };
+  const at = video.findIndex((x) => x.id === id);
+  if (at < 0) return [];
+  const isParent = (i: number) => !!video[i + 1] && trackDepth(video[i + 1]) > trackDepth(video[i]);
+  // A parent's own picture is placed among its children.
+  const level = isParent(at) && !parent ? at : above(at);
+  const place = (m: SpaceMotion | undefined) => (m ? spaceMatrix(spaceAt(m, t), frame) : IDENTITY34);
+  return video.flatMap((x, i) => {
+    if (i === level) return i === at || !inSpace(trackMode(x)) ? [] : [place(x.motion3d)];
+    if (above(i) !== level || i === at) return [];
+    return isParent(i) ? (inSpace(parentMode(x)) ? [place(x.parentMotion3d)] : []) : inSpace(trackMode(x)) ? [place(x.motion3d)] : [];
+  });
 }

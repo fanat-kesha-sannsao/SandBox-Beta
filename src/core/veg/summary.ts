@@ -10,7 +10,7 @@
 
 import type { NativeRecord, ProcessingCounts, Project } from '../model.ts';
 import { compositorIdentity, videoFxIdentity } from './catalog.ts';
-import { COMPARED, legacyKind } from './legacyFx.ts';
+import { comparedPlugin, legacyKind } from './legacyFx.ts';
 import type { MapNote } from './nativeFx.ts';
 
 export const PROCESSING_LABELS: readonly (readonly [keyof ProcessingCounts, string, string])[] = [
@@ -33,9 +33,10 @@ const KINDS = new Set(['video-fx', 'audio-fx', 'generator', 'compositor', 'trans
 function standing(r: NativeRecord, exists: boolean): keyof ProcessingCounts | 'removed' {
   if (r.mapped) {
     if (!exists) return 'removed';
+    if (r.standIn) return 'partial'; // SandBox's effect put in its place by the person (0.4.0)
     if (r.read === 'partial' || r.read === 'inferred') return r.read;
     // Records from before 0.2.5 do not say: what is known of the identity does.
-    if (r.kind === 'video-fx' && (videoFxIdentity(r.layout ?? '', r.plugin).source === 'inferred' || (r.layout !== 'ofx' && legacyKind(r.plugin) && !COMPARED.has(legacyKind(r.plugin)!)))) return 'inferred';
+    if (r.kind === 'video-fx' && (videoFxIdentity(r.layout ?? '', r.plugin).source === 'inferred' || (r.layout !== 'ofx' && legacyKind(r.plugin) && !comparedPlugin(r.plugin, legacyKind(r.plugin)!)))) return 'inferred';
     return 'processed';
   }
   return r.read === 'unread' || r.cut ? 'unreadable' : 'kept';

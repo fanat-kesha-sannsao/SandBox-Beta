@@ -15,8 +15,17 @@
  * The handle offsets (dx, dy, in 0–255 units) are used as the Bézier
  * control points' offsets; the length share and slope are VEGAS's own
  * description of the same handle (dx = share × the neighbour's distance,
- * dy = dx × slope in the files checked) and are not needed. The u32 fields
- * look like selection state and are ignored.
+ * dy = dx × slope in the files checked) and are not needed.
+ *
+ * The two u32 after a handle: the first's lowest byte is selection. Its second
+ * byte is set on the partner of a handle that was dragged straight up or down
+ * (0.4.0): that one stands upright too, without end. Its dy then says only the
+ * way, 1 up or −1 down, and its dx is what it was before. Measured on the
+ * owner's VEGAS render of "8" (THE EPICNESS OF FLIPPY, 19.75 s): between a
+ * point whose handle goes up without end and one whose goes down, the curve is
+ * at the top to the middle of the two and at the bottom after it, within one
+ * level of 255; a handle of finite height falls short of that by a third of
+ * the way.
  */
 
 /** Base64 text to bytes (atob is in every browser and in Node). */
@@ -34,6 +43,8 @@ export interface DecodedCurves {
   dropped: number;
 }
 
+/** Heights of the graph an upright handle reaches: far enough that nothing beside it counts. */
+export const UPRIGHT = 1e5;
 const POINT = 104;
 const MAX_POINTS = 32;
 
@@ -56,6 +67,7 @@ export function decodeColorCurves(property: string): DecodedCurves | null {
     for (let k = 0; k < n; k++, o += POINT) {
       const f = (i: number) => dv.getFloat64(o + i, true);
       const v = [f(0), f(8), f(40), f(48), f(80), f(88)].map((x) => (Number.isFinite(x) ? x / 255 : 0));
+      for (const [flags, dx] of [[56, 2], [96, 4]]) if (dv.getUint8(o + flags + 1) === 1 && v[dx + 1]) { v[dx + 1] = Math.sign(v[dx + 1]) * UPRIGHT; v[dx] = 0; }
       pts.push(v);
     }
     // At most 32 points: keep both ends and the first inner ones (reported).

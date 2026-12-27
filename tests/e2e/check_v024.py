@@ -525,7 +525,7 @@ def part_e(page):
     changed = []
     for name in VIDEO_FX:
         org.locator('.org-search').fill(name.split(' ')[0].split('/')[0])
-        item = org.locator('.org-item', has_text=name).first
+        item = org.locator('.org-item').filter(has=page.get_by_text(name, exact=True)).first
         item.click()
         preset = org.locator('.org-preset').nth(1) if org.locator('.org-preset').count() > 1 else org.locator('.org-preset').first
         preset.dblclick()
@@ -540,7 +540,7 @@ def part_e(page):
     check(f'E all 19 Video FX applied from the organizer change the picture ({len(changed) - len(bad)}/19)', not bad, str(bad))
     # Three in depth: Glow, Wave, Border.
     org.locator('.org-search').fill('Glow')
-    org.locator('.org-item', has_text='Glow').first.click()
+    org.locator('.org-item').filter(has=page.get_by_text('Glow', exact=True)).first.click()  # not Dream Glow (0.4.0)
     org.locator('.org-preset', has_text='Default').first.dblclick()
     page.wait_for_timeout(300)
     win = page.locator('.floating-window:not([hidden])').last
@@ -754,7 +754,7 @@ def part_h(page):
     rep = page.evaluate("""(b) => { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
       const r = window.sandbox.app.importNative(u, 'THE EPICNESS OF FLIPPY VEG FILE.veg'); return { items: r.items.map((i) => ({ code: i.code, status: i.status, title: i.title, count: i.count, native: i.native ?? '' })), tracks: r.tracks, events: r.events }; }""", b64)
     close_dialogs(page)
-    p = page.evaluate("() => { const p = window.sandbox.app.project; return { tracks: p.tracks.length, events: p.tracks.reduce((n, t) => n + t.events.length, 0), diff: p.tracks.filter((t) => t.compositeMode === 'difference').map((t) => t.opacity ?? 1), masks: p.tracks.flatMap((t) => t.events).filter((e) => e.panCrop?.mask).length }; }")
+    p = page.evaluate("() => { const p = window.sandbox.app.project; return { tracks: p.tracks.length, events: p.tracks.reduce((n, t) => n + t.events.length, 0), diff: p.tracks.filter((t) => t.compositeMode === 'difference-2').map((t) => t.opacity ?? 1), masks: p.tracks.flatMap((t) => t.events).filter((e) => e.panCrop?.mask).length }; }")
     check('H 7 tracks and 1,455 events', p['tracks'] == 7 and p['events'] == 1455, f"{p['tracks']} {p['events']}")
     check('H four video tracks composite as Difference, their levels kept', len(p['diff']) == 4, str(p['diff']))
     items = rep['items']
@@ -791,7 +791,7 @@ def part_h(page):
     check('H the current report names Deform, Newsprint and the Difference compositing', len(cur) >= 3, str(cur))
     before = page.evaluate("() => window.sandbox.app.serialize().length")
     reopen(page, 'flippy.sbx')
-    p2 = page.evaluate("() => { const p = window.sandbox.app.project; return { events: p.tracks.reduce((n, t) => n + t.events.length, 0), diff: p.tracks.filter((t) => t.compositeMode === 'difference').length }; }")
+    p2 = page.evaluate("() => { const p = window.sandbox.app.project; return { events: p.tracks.reduce((n, t) => n + t.events.length, 0), diff: p.tracks.filter((t) => t.compositeMode === 'difference-2').length }; }")
     check('H save and reopen keep it (events, Difference tracks)', p2 == {'events': 1455, 'diff': 4}, f'{p2} ({before} bytes)')
 
 
@@ -801,7 +801,7 @@ OLD = """(text) => { const doc = JSON.parse(text); doc.version = 9;
   const strip = (list, ok, records) => { const gone = new Set((list ?? []).filter((f) => !ok.has(f.kind)).map((f) => f.id)); for (const r of records ?? []) if (gone.has(r.mapped)) delete r.mapped; return (list ?? []).filter((f) => !gone.has(f.id)); };
   delete doc.project.master;
   for (const t of doc.project.tracks) {
-    if (t.compositeMode === 'difference' && t.native?.records?.some((r) => r.kind === 'compositor')) { delete t.compositeMode; for (const r of t.native.records) if (r.kind === 'compositor') delete r.mapped; }
+    if (t.compositeMode === 'difference-2' && t.native?.records?.some((r) => r.kind === 'compositor')) { delete t.compositeMode; for (const r of t.native.records) if (r.kind === 'compositor') delete r.mapped; }
     if (t.audioEffects) { t.audioEffects = strip(t.audioEffects, OLDA, t.native?.records); if (!t.audioEffects.length) delete t.audioEffects; }
     if (t.videoEffects) { t.videoEffects = strip(t.videoEffects, OLDV, t.native?.records); if (!t.videoEffects.length) delete t.videoEffects; }
     for (const e of t.events) {

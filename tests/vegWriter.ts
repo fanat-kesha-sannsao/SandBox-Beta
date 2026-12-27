@@ -67,7 +67,7 @@ export const G = {
 export const U = 10_000_000n; // 100 ns units per second
 
 /** A project file: header (VEGAS 8 sizes unless `modern`), one media, one video and one audio track with the given events. */
-export function project(opts: { modern?: boolean; fps?: number; motion?: Uint8Array; parentMotion?: Uint8Array; flags?: [number, number]; envelopes?: { track: 2 | 3; kind: number; points: [bigint, number, number][] }[]; events?: { kind: 2 | 3; start: bigint; length: bigint; offset: bigint; rate?: number; pitch?: number; fx?: Uint8Array; id?: bigint; media?: number; flags?: number; normalize?: number; takes?: { media: number; offset: bigint; remain?: bigint; name?: string }[]; active?: number; video?: { flags: number; undersample: number }; sound?: { method: number; rest?: number[] } }[]; media?: { id: number; path: string }[]; groups?: bigint[][]; damageEvent?: boolean; version?: number; audioItems?: Uint8Array[]; audioChain?: Uint8Array } = {}): Uint8Array {
+export function project(opts: { /** The video track's block (0.4.0): its compositing mode, and its Parent Composite Mode. */ videoTrack?: { mode: number; parentMode?: number; depth?: number }; modern?: boolean; fps?: number; motion?: Uint8Array; parentMotion?: Uint8Array; flags?: [number, number]; envelopes?: { track: 2 | 3; kind: number; points: [bigint, number, number][] }[]; events?: { kind: 2 | 3; start: bigint; length: bigint; offset: bigint; rate?: number; pitch?: number; fx?: Uint8Array; id?: bigint; media?: number; flags?: number; normalize?: number; takes?: { media: number; offset: bigint; remain?: bigint; name?: string }[]; active?: number; video?: { flags: number; undersample: number }; sound?: { method: number; rest?: number[] } }[]; media?: { id: number; path: string }[]; groups?: bigint[][]; damageEvent?: boolean; version?: number; audioItems?: Uint8Array[]; audioChain?: Uint8Array } = {}): Uint8Array {
   const modern = !!opts.modern;
   const fps = opts.fps ?? 30000 / 1001;
   const w = new W();
@@ -97,6 +97,7 @@ export function project(opts: { modern?: boolean; fps?: number; motion?: Uint8Ar
     }
     if (kind === 3 && opts.motion) { w.list('D24DF987-1842-4A39-B079-9E4379485A38'); w.block('CD6915D8-117A-45D6-8CCD-BE37A6C3BC9D', opts.motion); w.end(); }
     if (kind === 3 && opts.parentMotion) { w.list('B12F5229-C44C-413E-84BD-A6EFF5746218'); w.block('CD6915D8-117A-45D6-8CCD-BE37A6C3BC9D', opts.parentMotion); w.end(); }
+    if (kind === 3 && opts.videoTrack) { w.list('69D46C28-7F0B-11D2-8717-00C04F8EDB8A'); w.block('69D46C29-7F0B-11D2-8717-00C04F8EDB8A', new S(0xb4).u32(0, 0xb4).u32(0x64, opts.videoTrack.mode).f32(0x68, 1).u32(0x80, opts.videoTrack.parentMode ?? 4).f32(0x84, 1).u32(0xac, opts.videoTrack.depth ?? 0).bytes); w.end(); }
     if (kind === 2 && opts.audioItems) { w.list(G.audioFxItems); for (const x of opts.audioItems) w.exact(G.audioFxItem, x); w.end(); }
     if (kind === 2 && opts.audioChain) { w.list(G.audioFx); w.block(G.audioFx, opts.audioChain); w.end(); }
     w.list(G.trackHeader);

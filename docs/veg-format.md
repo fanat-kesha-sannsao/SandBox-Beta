@@ -165,6 +165,78 @@ The video track settings item holds the compositing mode at `0x64` and the level
 
 **0.2.2 research outcome:** the four track blocks are `0xB4` bytes each: mode −1, level 1.0, the class at `0x6C`, nothing else non-zero; no other chunk of the file names the class or holds compositor parameters. BananaV `b90f413` reads compositing modes 1, 2, 3 and 12 and treats every other number, −1 included, as Source Alpha; its compositor implementations (Displacement Map, Height Map, Bump Map) carry OFX-style identities, not this class. A web search for the GUID found nothing. The compositor stays unidentified: preserved and disclosed, never guessed.
 
+## Research notes (0.4.0)
+
+Evidence is named with each finding: a **render** (the owner's two VEGAS Pro 18 renders of THE EPICNESS OF FLIPPY, the
+second with the first as its clip), the **host** (what that VEGAS lists), the **file**, a **manual** or a public
+**thread**. No plug-in was opened, run or taken apart; what is said of one comes from pictures with and without it.
+
+### 3D Track Motion
+
+- **Mode.** 3D Source Alpha is compositing mode 12 (BananaV's table; no project here has it, so it is reported as
+  inferred). A parent's own mode, Parent Composite Mode, is the word at `0x80` of the video track settings, in the
+  same numbers; 1000 there is a plug-in (CoolVEGReplace's parent).
+- **Boxes.** The five vectors of a motion key are place, half sizes, the point it turns about, orientation and
+  rotation; what 2D leaves at 0 or 1 is read in 3D. The default depth is a twentieth of the height.
+- **Camera.** 50° from top to bottom, 1.0723 frame heights in front of the frame: from a published script's constants
+  (vegascreativesoftware.info 148651) and the owner's screenshot, which agree. A larger Z is farther (Creative COW
+  983240). A track turned −60° about X recedes at its top (970504).
+- **Inferred, waiting for a render:** the sign of Y, and the order of the three turns. Both are one constant each
+  in `core/space.ts`.
+
+### Stretch methods of audio events
+
+`nativeStretch.ts` states what its numbers rest on: threads 98274 and 102188 (methods 0 Classic, 2 élastique, 3 None;
+élastique's 0 Pro, 1 Efficient, 2 and 3 Soloist; Classic counted from A01), the manual's list of Classic modes, and every
+project at hand. VEGAS 8 and earlier number them otherwise: there method 3 is not None (the render of scan.veg
+transposes such events and keeps their length), and what the numbers mean stays unknown. Such events play as before.
+
+### Color Curves: upright handles
+
+A point's handle has a flag in the second byte of the word after it. Where it is 1 the handle stands upright: its
+stored x is not used, and the curve is a step at the middle of the two points. Seen in the render at 19.75 s, where the
+switch lies exactly at the midpoint: two events went from 8.7 to 15.7 dB and from 11.4 to 19.2 dB.
+
+### Difference with opacity
+
+VEGAS takes the difference of what is below and the picture **already multiplied by its opacity**: |below − opacity ×
+picture|. SandBox mixed below with the full difference. 32 dB against 17 dB over seven frames. The corrected mode is a new
+one (`difference-2`); projects saved with the old one keep it.
+
+### NewBlue's DirectX effects
+
+Eleven classes with names from the host, read by layouts found by comparing pictures (`newblue.ts`, where each has its
+basis). What the two renders show:
+
+| Effect | Events | In VEGAS's render |
+|---|---|---|
+| Dream Glow, Motion Blur, Spin Blur | 19, 20, 3 | no trace in either render |
+| Shear Energy | 1 | no trace in the first, visible in the second |
+| Zoom Blur | 10 | the picture enlarged toward one corner, whatever center is stored: 27 to 31 dB; one of the ten shows nothing in the first render |
+| Earthquake | 2 | always 1.18 times larger; one frame in ten thrown and turned, others in each render |
+| Film Pro | 2 | "Blue" fits a filter, exposure and contrast to 30.8 dB; "Ultraviolet" to 15.5 dB through two more effects |
+| Film Damage | 1 | "Bleached" is a screen of grain: 41.9 dB |
+| Film Camera | 4 | the gate shakes about 10 lines of 1080 at random, others in each render; scratches stay in place in both |
+| Warp | 3 | the picture moved by its own channels: 18 to 22 dB |
+| Ripple | 1 | no model came above 12 dB: read by its names' order only |
+
+Those without a trace are put in the chain switched off. Why VEGAS shows nothing of them (a plug-in that did not
+load, or a render path it lacks) is not known. `{2246E033-7543-42B7-AE6C-AF60237216FA}` and
+`{8EFD2490-1362-4EE2-90F1-158ED2EA24AC}` are in no list; the second render confirms that VEGAS ends an event's chain there.
+
+### Third-party identities
+
+- **OFX** plug-ins are stored as `{Svfx:<id>}`; NewBlue's are `com.NewBlue.` and two letters for the collection. Their
+  parameters are in no project here.
+- **VST 2** plug-ins get a class whose first four bytes are the plug-in's own number and whose last eight digits end
+  `0007E95D36FA` (host: 50 of them, all so). Three of the four the owner uses are listed: 4ormulator (`4orm`), CMT Bitcrusher
+  (`CmTt`), Resolume's Bitcrusher (`RBCR`). No project here has one, so how their settings are stored is unknown.
+
+### What would settle the rest
+
+`tools/vegas/SandBoxFixtures.cs` makes the projects that would (3D turns one at a time, each stretch method, a flip with
+Stretch to fill frame off, one setting at a time of a plug-in); each needs a render or a saved `.veg` beside it.
+
 ## Research notes (0.3.4)
 
 VEGAS 5's Audio Track FX list is under "Audio plug-in chains" above. The rest is a census of event records in the projects at hand (VEGAS 5: 1,796 events; the four older corpus projects; none of it compared with VEGAS's interface, since no project that changes one switch at a time exists here).

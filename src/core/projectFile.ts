@@ -6,6 +6,14 @@
  * scripts, shaders or code of any kind; component kinds are names of
  * SandBox's own built-in components).
  *
+ * Version 17 (SandBox 0.4.0) adds: 3D Source Alpha as a track's and a parent's compositing mode, with
+ * its own keyframed boxes in space (`motion3d`, `parentMotion3d`; the 2D motion of a track in that mode
+ * is kept beside them); the video effects and audio effects of 0.4.0; how a media entry's transparency
+ * is read (`asset.alpha`); and that an imported event was given the stretch method its `.veg` names
+ * (`native.sound.read`), and which effects stand in for plug-ins (`record.standIn`). Older files have none
+ * of it and keep what they showed: a flip with Stretch to fill frame off, which nothing drew before, is read
+ * as not set.
+ *
  * Version 16 (SandBox 0.3.4) adds: event switches (`mute`, `locked`, `loop`, `reduceInterlace`,
  * `undersample`, `invertPhase`, `normalize`, the `force` resample mode); subclips of the project
  * (`subclips`) and which one an event or take was made from (`clip`; a take's own `reverse`); how an
@@ -138,24 +146,25 @@
  * crossfade setting) were set; grouped effect keys become one channel per
  * parameter with the same times, curves and spans; Pan/Crop is first in the
  * chain; text becomes the text generator; pitch 0 and no looping before
- * version 2. They are never rewritten by opening. Saving writes version 16,
+ * version 2. They are never rewritten by opening. Saving writes version 17,
  * which older SandBox versions refuse rather than misread.
  */
 
 import { HSL_CURVES } from './effects026Info.ts';
-import type { Asset, AudioEvent, MasterBus, Crop, MaskAnchor, MaskKey, MaskPath, PanMask, FadeCurve, GeneratedSource, GridSpacing, Id, Marker, NativeEventInfo, NativeProjectInfo, NativeRecord, PanCrop, PanKey, Project, ProjectSettings, RulerSettings, Span, TimelineEvent, Track, TrackGroup, VideoEvent, VideoSource, NativeMask, OriginalFinding, OriginalImport } from './model.ts';
+import type { AlphaReading, Asset, AudioEvent, MasterBus, Crop, MaskAnchor, MaskKey, MaskPath, PanMask, FadeCurve, GeneratedSource, GridSpacing, Id, Marker, NativeEventInfo, NativeProjectInfo, NativeRecord, PanCrop, PanKey, Project, ProjectSettings, RulerSettings, Span, TimelineEvent, Track, TrackGroup, VideoEvent, VideoSource, NativeMask, OriginalFinding, OriginalImport } from './model.ts';
 import type { NativeEnvelope } from './model.ts';
 import { LUT_PREFIX, MAX_LUT_TEXT } from './lut.ts';
 import { MAX_VELOCITY_POINTS, VELOCITY_RANGE } from './velocity.ts';
-import { GENERATED_SIZE, MAX_LEAD, MAX_OFX_KEYS, MAX_OFX_NUMBERS, MAX_RATE, MIN_RATE, eventEnd, sortEvents, withClock } from './model.ts';
+import { ALPHA_READINGS, GENERATED_SIZE, MAX_LEAD, MAX_OFX_KEYS, MAX_OFX_NUMBERS, MAX_RATE, MIN_RATE, eventEnd, sortEvents, withClock } from './model.ts';
 import { MAX_NORMALIZE, MAX_SUBCLIPS, MAX_TAKES, type ClipRef, type Subclip, type Take } from './model.ts';
 import { isKind027 } from './transitions027.ts';
 import { MAX_CHAIN_STOPS } from './missingPlugins.ts';
 import { AUDIO_KINDS_027 } from './audioFx027.ts';
+import { AUDIO_KINDS_040 } from './audioFx040.ts';
 import { AUDIO_KINDS_026, STRETCH_MODES_026 } from './audioFx026Info.ts';
 import { MAX_FORMANT_SHIFT, STRETCH_METHODS, cleanStretch } from './stretch.ts';
 import { AUDIO_EFFECT_INFO, EVENT_ONLY_AUDIO_FX, PAN_MODES, isPitchFx, isAudioEffectKind, sanitizeAudioChannels, sanitizeAudioEffectParams, type AudioEffect } from './audioEffects.ts';
-import { MAX_COMPOSITE_DEPTH, V5_COMPOSITE_MODES, isCompositeMode, normalizeCompositing } from './compositing.ts';
+import { MAX_COMPOSITE_DEPTH, V17_COMPOSITE_MODES, V5_COMPOSITE_MODES, isCompositeMode, normalizeCompositing } from './compositing.ts';
 import type { TrackDefaults } from './edit.ts';
 import { MASK_LIMITS } from './veg/read.ts';
 import { ANCHOR_KINDS, MASK_BOUNDS, MASK_FEATHERS, MASK_MODES, MAX_FEATHER, anchorTotal } from './mask.ts';
@@ -168,11 +177,12 @@ import type { Channels, ParamKey } from './params.ts';
 import { isTransitionKind, sanitizeTransition, type TransitionSpec } from './transitions.ts';
 import { rateProblem, type Ticks } from './time.ts';
 import type { Halo, HaloKey, MotionKey, Rgba, TrackMotion } from './motion.ts';
+import { SPACE_FIELDS, SPACE_LIMIT, type SpaceBox, type SpaceKey, type SpaceMotion } from './space.ts';
 import { MASTER_MAX_GAIN } from './master.ts';
 import { ENVELOPE_INFO, envelopeKindsFor, type EnvelopeKind, type TrackEnvelope } from './envelopes.ts';
 
 export const FORMAT = 'sandbox-project';
-export const FORMAT_VERSION = 16;
+export const FORMAT_VERSION = 17;
 
 /** Editing-session information saved with a project but not part of it (no undo, no effect on rendering). */
 export interface SessionInfo {
@@ -381,6 +391,7 @@ function validateAsset(v: unknown, path: string, version: number): Asset {
       rotation: [0, 90, 180, 270].includes(vi.rotation as number) ? (vi.rotation as 0 | 90 | 180 | 270) : fail(`${path}.video.rotation`, 'expected 0, 90, 180 or 270'),
     };
     if (version >= 12 && vi.duration !== undefined) asset.video.duration = int(vi.duration, `${path}.video.duration`, 1);
+    if (version >= 17 && vi.alpha === true) asset.video.alpha = true;
   }
   if (a.audio !== undefined) {
     const au = obj(a.audio, `${path}.audio`);
@@ -402,6 +413,7 @@ function validateAsset(v: unknown, path: string, version: number): Asset {
     if (a.origin !== undefined) asset.origin = str(a.origin, `${path}.origin`, 4096);
     if (a.unresolved !== undefined && bool(a.unresolved, `${path}.unresolved`)) asset.unresolved = true;
   }
+  if (version >= 17 && a.alpha !== undefined && asset.video) asset.alpha = ALPHA_READINGS.includes(a.alpha as AlphaReading) ? (a.alpha as AlphaReading) : fail(`${path}.alpha`, 'unknown reading of transparency');
   if (version >= 7) {
     if (a.original !== undefined) asset.original = str(a.original, `${path}.original`, 1024);
     if (a.effects !== undefined) {
@@ -510,6 +522,17 @@ function validateMotion(v: unknown, path: string, version: number): TrackMotion 
   if (o.shadow !== undefined) m.shadow = validateHalo(o.shadow, `${path}.shadow`, version);
   if (o.glow !== undefined) m.glow = validateHalo(o.glow, `${path}.glow`, version);
   return m;
+}
+
+function validateSpace(v: unknown, path: string, version: number): SpaceMotion {
+  const list = arr(obj(v, path).keys, `${path}.keys`);
+  if (list.length > MAX_MOTION_KEYS) fail(`${path}.keys`, 'too many keyframes');
+  return { keys: sortedKeys(list.map((x, i): SpaceKey => {
+    const q = `${path}.keys[${i}]`;
+    const k = obj(x, q);
+    const box = Object.fromEntries(SPACE_FIELDS.map((f) => [f, num(k[f], `${q}.${f}`, -SPACE_LIMIT[f], SPACE_LIMIT[f])])) as unknown as SpaceBox;
+    return { ...validateKeyBase(k, q, version), ...box, ...(k.smoothness !== undefined ? { smoothness: num(k.smoothness, `${q}.smoothness`, 0, 100) } : {}) };
+  }), `${path}.keys`) };
 }
 
 function validateSource(v: unknown, path: string, assets: Record<string, Asset>, version: number): VideoSource {
@@ -621,7 +644,7 @@ function validateCompositor(v: unknown, path: string, version: number): TrackCom
 }
 
 /** The format version that introduced each audio effect. */
-const AUDIO_FX_SINCE: Partial<Record<string, number>> = { eq: 5, distortion: 7, 'express-distortion': 7, 'pitch-shift-fx': 7, reverb: 10, 'smooth-enhance': 10, chorus: 10, vibrato: 10, 'express-delay': 10, 'express-chorus': 10, 'express-flange': 10, 'amplitude-modulation': 11, 'simple-delay': 11, 'parametric-eq': 11, 'gapper-snipper': 11, ...Object.fromEntries(AUDIO_KINDS_026.map((k) => [k, 12])), ...Object.fromEntries(AUDIO_KINDS_027.map((k) => [k, 13])) };
+const AUDIO_FX_SINCE: Partial<Record<string, number>> = { eq: 5, distortion: 7, 'express-distortion': 7, 'pitch-shift-fx': 7, reverb: 10, 'smooth-enhance': 10, chorus: 10, vibrato: 10, 'express-delay': 10, 'express-chorus': 10, 'express-flange': 10, 'amplitude-modulation': 11, 'simple-delay': 11, 'parametric-eq': 11, 'gapper-snipper': 11, ...Object.fromEntries(AUDIO_KINDS_026.map((k) => [k, 12])), ...Object.fromEntries(AUDIO_KINDS_027.map((k) => [k, 13])), ...Object.fromEntries(AUDIO_KINDS_040.map((k) => [k, 17])) };
 
 function validateAudioEffect(v: unknown, path: string, version: number, scope: 'track' | 'event' | 'master' = 'track'): AudioEffect {
   const f = obj(v, path);
@@ -684,6 +707,8 @@ function validatePanCrop(v: unknown, path: string, version: number): PanCrop {
   }
   if (version >= 12 && pc.fit !== undefined && (out.ref || version >= 13)) out.fit = oneOf(pc.fit, `${path}.fit`, ['stretch'] as const);
   if (version >= 13 && pc.fill !== undefined && !bool(pc.fill, `${path}.fill`)) out.fill = false;
+  // Until 0.4.0 nothing drew a flip with Stretch to fill frame off: such a picture stays as it was seen, its flips unticked.
+  if (version < 17 && out.fill === false) out.keys = keys.map((k) => ({ ...k, flipH: false, flipV: false }));
   if (version >= 9 && pc.mask !== undefined) out.mask = validatePanMask(pc.mask, `${path}.mask`, version);
   return out;
 }
@@ -834,6 +859,7 @@ function validateNativeRecord(v: unknown, path: string): NativeRecord {
   if (o.mapped !== undefined) r.mapped = id(o.mapped, `${path}.mapped`);
   if (o.recovered !== undefined && bool(o.recovered, `${path}.recovered`)) r.recovered = true;
   if (o.read !== undefined) r.read = oneOf(o.read, `${path}.read`, ['inferred', 'partial', 'unread'] as const);
+  if (o.standIn === true && o.mapped !== undefined) r.standIn = true;
   if (o.cut !== undefined && bool(o.cut, `${path}.cut`)) r.cut = true;
   return r;
 }
@@ -1026,6 +1052,7 @@ function validateNativeEvent(v: unknown, path: string, version: number): NativeE
       const s = obj(o.sound, `${path}.sound`);
       out.sound = { method: word(s.method, `${path}.sound.method`), flags: word(s.flags, `${path}.sound.flags`), ...(s.lock !== undefined ? { lock: word(s.lock, `${path}.sound.lock`) } : {}) };
       if (s.rest !== undefined) { out.sound.rest = str(s.rest, `${path}.sound.rest`, 512); if (!/^([0-9a-f]{2})*$/.test(out.sound.rest)) fail(`${path}.sound.rest`, 'expected bytes in hex'); }
+      if (version >= 17 && s.read !== undefined && bool(s.read, `${path}.sound.read`)) out.sound.read = true;
     }
     if (o.picture !== undefined) {
       const s = obj(o.picture, `${path}.picture`);
@@ -1256,7 +1283,7 @@ export function validateProject(v: unknown, version: number = FORMAT_VERSION): P
     if (version >= 4) {
       if (type === 'video') {
         // Difference Squared is a format 5 mode: an older file holding it was not written by SandBox.
-        const mode = (x: unknown, q: string) => (isCompositeMode(x) && (version >= 5 || !V5_COMPOSITE_MODES.includes(x)) ? x : fail(q, 'unknown compositing mode'));
+        const mode = (x: unknown, q: string) => (isCompositeMode(x) && (version >= 5 || !V5_COMPOSITE_MODES.includes(x)) && (version >= 17 || !V17_COMPOSITE_MODES.includes(x)) ? x : fail(q, 'unknown compositing mode'));
         if (o.compositeMode !== undefined) {
           const m = mode(o.compositeMode, `${path}.compositeMode`);
           if (m !== 'source-alpha') track.compositeMode = m;
@@ -1289,6 +1316,7 @@ export function validateProject(v: unknown, version: number = FORMAT_VERSION): P
     if (version >= 8 && type === 'video') {
       if (o.motion !== undefined) track.motion = validateMotion(o.motion, `${path}.motion`, version);
       if (o.parentMotion !== undefined) track.parentMotion = validateMotion(o.parentMotion, `${path}.parentMotion`, version);
+      if (version >= 17) for (const k of ['motion3d', 'parentMotion3d'] as const) if (o[k] !== undefined) track[k] = validateSpace(o[k], `${path}.${k}`, version);
     }
     if (version >= 8) {
       if (type === 'audio') {

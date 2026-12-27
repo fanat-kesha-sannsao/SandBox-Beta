@@ -520,7 +520,7 @@ def part_e(page):
             old['project'].pop('outputEffects')
     for t in old['project']['tracks']:
         recs = (t.get('native') or {}).get('records')
-        if t.get('compositeMode') == 'difference' and any(r['kind'] == 'compositor' for r in recs or []):
+        if t.get('compositeMode') == 'difference-2' and any(r['kind'] == 'compositor' for r in recs or []):
             t.pop('compositeMode')
             for r in recs:
                 r.pop('mapped', None)

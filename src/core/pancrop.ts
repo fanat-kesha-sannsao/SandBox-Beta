@@ -126,34 +126,29 @@ export function evalPan(pc: PanCrop, t: Ticks): PanState {
   };
 }
 
-/** A point of the pivot's way. */
-interface Way { at: [number, number]; tension: number }
+/** A point of a way through keyframes, and how much the way curves through it (0 straight, 1 the whole spline). */
+export interface Way { at: readonly number[]; tension: number }
 
 /** A handle of the way through `p1`, from the points before and after it. */
-function wayHandle(p0: Way, p1: Way, p2: Way): [number, number] {
-  const d1 = Math.hypot(p1.at[0] - p0.at[0], p1.at[1] - p0.at[1]);
-  const d2 = Math.hypot(p2.at[0] - p1.at[0], p2.at[1] - p1.at[1]);
+function wayHandle(p0: Way, p1: Way, p2: Way): readonly number[] {
+  const d1 = Math.hypot(...p1.at.map((v, i) => v - p0.at[i]));
+  const d2 = Math.hypot(...p2.at.map((v, i) => v - p1.at[i]));
   if (d1 === 0 && d2 === 0) return p1.at;
   const [fa, fb] = d2 <= d1 ? [(d2 / d1) * 0.5 + 1, 0.5] : [1.5, (d1 / d2) * 0.5];
-  const one = (i: 0 | 1) => (lerp(p0.at[i], p1.at[i], fa) + lerp(p1.at[i], p2.at[i], fb)) / 2;
-  return [one(0), one(1)];
+  return p1.at.map((v, i) => (lerp(p0.at[i], v, fa) + lerp(v, p2.at[i], fb)) / 2);
 }
 
-/** The pivot at `u` of the way from key `i` to the next: straight at no smoothness, a spline through the neighbours at full. */
-function wayAt(points: readonly Way[], i: number, u: number): [number, number] {
+/** The place at `u` of the way from key `i` to the next: straight at no smoothness, a spline through the neighbours at full. */
+export function wayAt(points: readonly Way[], i: number, u: number): number[] {
   const p = (k: number) => points[Math.min(points.length - 1, Math.max(0, k))];
   const [p0, p1, p2, p3] = [p(i - 1), p(i), p(i + 1), p(i + 2)];
-  const tensed = (h: [number, number], from: Way, to: Way): [number, number] => {
-    const one = (k: 0 | 1) => { const line = lerp(from.at[k], to.at[k], 1 / 3); return line + (h[k] - line) * Math.min(1, from.tension); };
-    return [one(0), one(1)];
-  };
+  const tensed = (h: readonly number[], from: Way, to: Way): number[] => from.at.map((v, k) => { const line = lerp(v, to.at[k], 1 / 3); return line + (h[k] - line) * Math.min(1, from.tension); });
   const c1 = tensed(wayHandle(p0, p1, p2), p1, p2);
   const c2 = tensed(wayHandle(p3, p2, p1), p2, p1);
-  const one = (k: 0 | 1) => {
+  return p1.at.map((v, k) => {
     const bc = lerp(c1[k], c2[k], u);
-    return lerp(lerp(lerp(p1.at[k], c1[k], u), bc, u), lerp(bc, lerp(c2[k], p2.at[k], u), u), u);
-  };
-  return [one(0), one(1)];
+    return lerp(lerp(lerp(v, c1[k], u), bc, u), lerp(bc, lerp(c2[k], p2.at[k], u), u), u);
+  });
 }
 
 /** The state `u` of the way between keys `i` and `i` + 1 when a pivot or a smoothness has a say. */
@@ -350,30 +345,50 @@ function shownRect(m: Placement['m'], clip: Placement['clip'], limits: Placement
   return { from: [to[0] * m[0] + m[4], to[1] * m[3] + m[5], to[2] * m[0] + m[4], to[3] * m[3] + m[5]], to };
 }
 
-/** Stretch to fill frame off: the whole source fitted in (or stretched to) the frame, the box a window on it. */
-function windowPlacement(s: PanState, src: [number, number], frame: [number, number], keepAspect: boolean): Placement {
+/** Where the whole source lies in the frame with Stretch to fill frame off: frame pixels per source pixel, and its corner. */
+function wholeSource(src: [number, number], frame: [number, number], keepAspect: boolean): { sx: number; sy: number; ox: number; oy: number } {
   const [W, H] = frame;
   const k = Math.min(W / src[0], H / src[1]);
   const [sx, sy] = keepAspect ? [k, k] : [W / src[0], H / src[1]];
-  const [ox, oy] = [(W - src[0] * sx) / 2, (H - src[1] * sy) / 2];
-  const m: Placement['m'] = [1 / sx, 0, 0, 1 / sy, -ox / sx, -oy / sy];
+  return { sx, sy, ox: (W - src[0] * sx) / 2, oy: (H - src[1] * sy) / 2 };
+}
+
+/**
+ * Stretch to fill frame off: the whole source fitted in (or stretched to) the frame, the box a window on it.
+ *
+ * A flip (0.4.0) mirrors what the window shows about the box's center, along the source's axes: the window
+ * stays where it is, as the picture stays upright under a turned box. With the box over the whole source
+ * that is the whole picture mirrored in place. Until 0.3.4 the flips were not read here at all.
+ */
+function windowPlacement(s: PanState, src: [number, number], frame: [number, number], keepAspect: boolean): Placement {
+  const { sx, sy, ox, oy } = wholeSource(src, frame, keepAspect);
+  const upright: Placement['m'] = [1 / sx, 0, 0, 1 / sy, -ox / sx, -oy / sy];
+  const flipped = s.flipH || s.flipV;
+  const m: Placement['m'] = flipped
+    ? [s.flipH ? -upright[0] : upright[0], 0, 0, s.flipV ? -upright[3] : upright[3], s.flipH ? 2 * s.x - upright[4] : upright[4], s.flipV ? 2 * s.y - upright[5] : upright[5]]
+    : upright;
   const [l, t, r, b] = s.crop.map(clamp01);
   const limits: Placement['limits'] = [l * src[0], t * src[1], (1 - r) * src[0], (1 - b) * src[1]];
-  const whole: Placement['clip'] = [ox, oy, ox + src[0] * sx, oy + src[1] * sy];
+  // Mirrored, a part of the source may land beside where the whole lies: the limits alone end it there.
+  const whole: Placement['clip'] = flipped ? [-Infinity, -Infinity, Infinity, Infinity] : [ox, oy, ox + src[0] * sx, oy + src[1] * sy];
   if (Math.abs(((s.rotation % 180) + 180) % 180) < 1e-9) {
     const clip: Placement['clip'] = [Math.max(whole[0], (s.x - s.w / 2) * sx + ox), Math.max(whole[1], (s.y - s.h / 2) * sy + oy), Math.min(whole[2], (s.x + s.w / 2) * sx + ox), Math.min(whole[3], (s.y + s.h / 2) * sy + oy)];
     const pl: Placement = { m, clip, limits, scale: [sx, sy] };
-    const rect = shownRect(m, clip, limits);
+    const rect = flipped ? undefined : shownRect(m, clip, limits);
     return rect ? { ...pl, rect } : pl;
   }
   const a = (s.rotation * Math.PI) / 180;
   const c = Math.cos(a);
   const n = Math.sin(a);
-  // q − center turned back by the angle, in parts of the box.
-  const bx = [c * m[0] / s.w, n * m[3] / s.w];
-  const by = [(-n * m[0]) / s.h, c * m[3] / s.h];
-  const [qx, qy] = [m[4] - s.x, m[5] - s.y];
-  return { m, clip: whole, limits, scale: [sx, sy], box: [bx[0], bx[1], by[0], by[1], (c * qx + n * qy) / s.w + 0.5, (-n * qx + c * qy) / s.h + 0.5] };
+  // q − center turned back by the angle, in parts of the box (its place, which a flip does not move).
+  const bx = [c * upright[0] / s.w, n * upright[3] / s.w];
+  const by = [(-n * upright[0]) / s.h, c * upright[3] / s.h];
+  const [qx, qy] = [upright[4] - s.x, upright[5] - s.y];
+  // Mirrored: the rectangle round the turned box (a pixel wider, for its soft edge) instead of where the whole lies.
+  const hw = ((Math.abs(c) * s.w + Math.abs(n) * s.h) / 2) * sx + 1;
+  const hh = ((Math.abs(n) * s.w + Math.abs(c) * s.h) / 2) * sy + 1;
+  const [bcx, bcy] = [s.x * sx + ox, s.y * sy + oy];
+  return { m, clip: flipped ? [bcx - hw, bcy - hh, bcx + hw, bcy + hh] : whole, limits, scale: [sx, sy], box: [bx[0], bx[1], by[0], by[1], (c * qx + n * qy) / s.w + 0.5, (-n * qx + c * qy) / s.h + 0.5] };
 }
 
 export function placement(s: PanState, src: [number, number], frame: [number, number], keepAspect: boolean, fill: PanCrop['fill'] = undefined): Placement {
@@ -454,6 +469,21 @@ export function mapToFrame(pl: Placement, qx: number, qy: number): [number, numb
   return [(d * x - b * y) / det, (-c * x + a * y) / det];
 }
 
+/** Whether a placement shows the source at frame pixel (x, y): inside its footprint, its edge crop and a turned box. */
+export function showsAt(pl: Placement, x: number, y: number): boolean {
+  const [qx, qy] = mapToSource(pl, x, y);
+  const { clip, limits, box } = pl;
+  if (x < clip[0] || x >= clip[2] || y < clip[1] || y >= clip[3] || qx < limits[0] || qx >= limits[2] || qy < limits[1] || qy >= limits[3]) return false;
+  if (!box) return true;
+  const [u, v] = [box[0] * x + box[1] * y + box[4], box[2] * x + box[3] * y + box[5]];
+  return u >= 0 && u < 1 && v >= 0 && v < 1;
+}
+
+/**
+ * What the preview's handles take hold of. With Stretch to fill frame on it is the picture; off, the
+ * picture stays where it is and it is the window on it (the box): `scaleX`, `scaleY` are then the box's
+ * size against the whole picture's, and `rotation` the box's own.
+ */
 export interface ObjectTransform {
   /** Frame position of the source's center. */
   x: number;
@@ -468,7 +498,11 @@ export interface ObjectTransform {
 
 const oneFlip = (s: { flipH: boolean; flipV: boolean }) => s.flipH !== s.flipV;
 
-export function toObject(s: PanState, src: [number, number], frame: [number, number], keepAspect: boolean): ObjectTransform {
+export function toObject(s: PanState, src: [number, number], frame: [number, number], keepAspect: boolean, fill: PanCrop['fill'] = undefined): ObjectTransform {
+  if (fill === false) {
+    const { sx, sy, ox, oy } = wholeSource(src, frame, keepAspect);
+    return { x: s.x * sx + ox, y: s.y * sy + oy, scaleX: s.w / src[0], scaleY: s.h / src[1], rotation: s.rotation, flipH: s.flipH, flipV: s.flipV };
+  }
   const pl = placement(s, src, frame, keepAspect);
   const [x, y] = mapToFrame(pl, src[0] / 2, src[1] / 2);
   return {
@@ -480,6 +514,22 @@ export function toObject(s: PanState, src: [number, number], frame: [number, num
     flipH: s.flipH,
     flipV: s.flipV,
   };
+}
+
+/** The four corners of what the handles hold, in frame pixels from the top left round: the visible source, or the window on it. */
+export function objectCorners(s: PanState, src: [number, number], frame: [number, number], keepAspect: boolean, fill: PanCrop['fill'] = undefined): [number, number][] {
+  if (fill === false) {
+    const { sx, sy, ox, oy } = wholeSource(src, frame, keepAspect);
+    const a = (s.rotation * Math.PI) / 180;
+    const [c, n] = [Math.cos(a), Math.sin(a)];
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+      const [dx, dy] = [(u * s.w) / 2, (v * s.h) / 2];
+      return [(s.x + c * dx - n * dy) * sx + ox, (s.y + n * dx + c * dy) * sy + oy];
+    });
+  }
+  const pl = placement(s, src, frame, keepAspect);
+  const [l, t, r, b] = pl.limits;
+  return ([[l, t], [r, t], [r, b], [l, b]] as [number, number][]).map(([x, y]) => mapToFrame(pl, x, y));
 }
 
 const isQuarterTurn = (deg: number) => {
@@ -516,8 +566,12 @@ function boxCoversSource(s: PanState, src: [number, number]): boolean {
  *   box keeps its shape and the letterbox window stays where it is while the
  *   picture moves, scales and turns inside it.
  */
-export function fromObject(o: ObjectTransform, prev: PanState, src: [number, number], frame: [number, number], keepAspect: boolean): PanState {
+export function fromObject(o: ObjectTransform, prev: PanState, src: [number, number], frame: [number, number], keepAspect: boolean, fill: PanCrop['fill'] = undefined): PanState {
   const [W, H] = frame;
+  if (fill === false) {
+    const at = wholeSource(src, frame, keepAspect);
+    return { x: (o.x - at.ox) / at.sx, y: (o.y - at.oy) / at.sy, w: o.scaleX * src[0], h: o.scaleY * src[1], rotation: o.rotation, flipH: o.flipH, flipV: o.flipV, crop: [...prev.crop] as Crop };
+  }
   const sx = o.scaleX;
   const sy = keepAspect ? o.scaleX : o.scaleY;
   let w = W / sx;

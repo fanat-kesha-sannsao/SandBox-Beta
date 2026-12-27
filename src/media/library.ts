@@ -4,10 +4,13 @@
  * only the byte ranges a decoder asks for are loaded.
  */
 
-import { ADTS, AudioSampleSink, BlobSource, FLAC, Input, MATROSKA, MP3, MP4, OGG, QTFF, VideoSampleSink, WAVE, WEBM, type InputAudioTrack, type InputVideoTrack } from 'mediabunny';
+import { ADTS, AudioSampleSink, BlobSource, EncodedPacketSink, FLAC, Input, MATROSKA, MP3, MP4, OGG, QTFF, VideoSampleSink, WAVE, WEBM, type InputAudioTrack, type InputVideoTrack } from 'mediabunny';
 import type { Asset, Id } from '../core/model.ts';
 import { newId } from '../core/model.ts';
 import { type Ticks, secondsToTicks } from '../core/time.ts';
+import { ASF_HEAD, asfStreams, isAsf } from './asf.ts';
+import { pictureDescriptions } from './mov/boxes.ts';
+import { frameAlpha, ownPicture } from './mov/decoders.ts';
 
 /** Local file containers SandBox opens; streaming formats (HLS, MPEG-TS) are left out of the bundle. */
 const FORMATS = [MP4, QTFF, WEBM, MATROSKA, MP3, WAVE, ADTS, OGG, FLAC];
@@ -25,6 +28,10 @@ export interface LoadedMedia {
   videoStart?: number;
   audio?: InputAudioTrack;
   image?: ImageBitmap;
+  /** Its pictures have transparency, as the file was found to have (0.4.0); entries of older projects do not say. */
+  alpha?: boolean;
+  /** The file says its colors are already multiplied by its alpha (0.4.0). */
+  premultiplied?: true;
 }
 
 /**
@@ -61,6 +68,7 @@ export interface ProbedMedia {
 
 const CODEC_NAMES: Record<string, string> = {
   avc: 'H.264 (AVC)', hevc: 'HEVC (H.265)', vp8: 'VP8', vp9: 'VP9', av1: 'AV1', prores: 'ProRes',
+  qtrle: 'QuickTime Animation', png: 'PNG',
   aac: 'AAC', opus: 'Opus', mp3: 'MP3', vorbis: 'Vorbis', flac: 'FLAC', ac3: 'AC-3', eac3: 'E-AC-3', alaw: 'A-law', ulaw: 'μ-law',
 };
 /** HEVC's general_profile_idc, the second field of its codec string (ISO/IEC 14496-15 annex E). */
@@ -96,18 +104,28 @@ export async function probeFile(file: File, id: Id = newId()): Promise<ProbedMed
       throw new ImportError(`${file.name}: the image could not be decoded.`);
     }
     const ext = file.type.split('/')[1] ?? file.name.split('.').pop() ?? 'image';
+    const alpha = !/^(jpe?g|bmp)$/i.test(ext);
     return {
-      asset: { ...base, kind: 'image', duration: 0, video: { width: image.width, height: image.height, codec: ext, fps: 0, rotation: 0 } },
-      media: { file, image },
+      asset: { ...base, kind: 'image', duration: 0, video: { width: image.width, height: image.height, codec: ext, fps: 0, rotation: 0, ...(alpha ? { alpha: true as const } : {}) } },
+      media: { file, image, alpha },
       warnings,
     };
   }
 
+  const start = new Uint8Array(await file.slice(0, ASF_HEAD).arrayBuffer());
+  if (isAsf(start)) {
+    const { video: picture, audio: sound, locked } = asfStreams(start);
+    const holds = [picture, sound].filter(Boolean).join(' with ') || 'Windows Media';
+    throw new ImportError(`${file.name}: a Windows Media file (${holds}), which browsers cannot decode and SandBox cannot either yet.${locked ? ' It is also locked by its maker, so no converter opens it.' : ' Converting it on your computer to H.264 video with AAC sound in an MP4 file (VEGAS Pro, HandBrake and Shutter Encoder do) works everywhere.'}`);
+  }
   const input = new Input({ source: new BlobSource(file), formats: FORMATS });
   try {
     let formatName: string;
+    let quicktime = false;
     try {
-      formatName = (await input.getFormat()).name;
+      const format = await input.getFormat();
+      formatName = format.name;
+      quicktime = format === QTFF || format === MP4;
     } catch {
       throw new ImportError(`${file.name}: unsupported or unrecognized file format.`);
     }
@@ -115,8 +133,23 @@ export async function probeFile(file: File, id: Id = newId()): Promise<ProbedMed
     let audio = (await input.getPrimaryAudioTrack()) ?? undefined;
     if (!video && !audio) throw new ImportError(`${file.name}: no video or audio stream found (${formatName}).`);
     const undecodable: NonNullable<ProbedMedia['undecodable']> = {};
+    // ProRes, Animation and PNG movies are SandBox's own to decode (0.4.0): what the file says of them comes from its headers.
+    let alpha = false;
+    let codec = '';
+    let premultiplied = false;
+    let unnamed = '';
+    if (video && quicktime) {
+      const said = (await pictureDescriptions(async (at, n) => new Uint8Array(await file.slice(at, at + n).arrayBuffer()), file.size).catch(() => null))?.get(video.id);
+      const own = ownPicture(video, said);
+      if (own && 'problem' in own) unnamed = own.problem;
+      else if (own) { video = own.track; codec = own.codec; alpha = own.alpha; }
+      else if (said && !video.codec) unnamed = `"${said.format.trim()}"`;
+      if (codec === 'prores' || codec === 'png') { const first = await new EncodedPacketSink(video).getFirstPacket(); alpha = !!first && frameAlpha(codec, first.data); }
+      if (alpha && said?.alpha === 'premultiplied') premultiplied = true;
+      if (said?.alphaLayer) warnings.push(`${file.name}: its transparency is a second HEVC picture inside the first, which SandBox does not read: the picture is opaque. ProRes 4444, PNG or Animation in a MOV, or VP9 in a WebM, keep it.`);
+    } else if (video) alpha = await video.canBeTransparent();
     if (video && !(await video.canDecode())) {
-      undecodable.video = await trackLabel(video);
+      undecodable.video = unnamed || await trackLabel(video);
       video = undefined;
     }
     if (audio && !(await audio.canDecode())) {
@@ -142,10 +175,11 @@ export async function probeFile(file: File, id: Id = newId()): Promise<ProbedMed
       asset.video = {
         width: await video.getDisplayWidth(),
         height: await video.getDisplayHeight(),
-        codec: video.codec ?? 'unknown',
+        codec: codec || (video.codec ?? 'unknown'),
         fps,
         rotation: (await video.getRotation()) as 0 | 90 | 180 | 270,
       };
+      if (alpha) asset.video.alpha = true;
       const own = secondsToTicks(await video.computeDuration());
       if (own > 0) asset.video.duration = own;
     }
@@ -153,7 +187,7 @@ export async function probeFile(file: File, id: Id = newId()): Promise<ProbedMed
     const videoStart = video ? await video.getFirstTimestamp() : undefined;
     // A stated delay (edit list, iTunes gapless information) puts the first samples before time 0.
     const unstatedLead = audio?.codec === 'aac' && (await audio.getFirstTimestamp()) >= 0;
-    return { asset, media: { file, input, video, videoStart, audio }, warnings, ...(unstatedLead ? { unstatedLead } : {}), ...(undecodable.video || undecodable.audio ? { undecodable } : {}) };
+    return { asset, media: { file, input, video, videoStart, audio, alpha, ...(premultiplied ? { premultiplied: true as const } : {}) }, warnings, ...(unstatedLead ? { unstatedLead } : {}), ...(undecodable.video || undecodable.audio ? { undecodable } : {}) };
   } catch (e) {
     input.dispose();
     throw e;
@@ -176,6 +210,8 @@ interface Entry {
   thumbReady: ImageBitmap | null;
   peaks: Promise<void> | null;
   peaksReady: Peaks | null;
+  /** A still's pixels with colors not multiplied by the alpha, once asked for (`rawImage`). */
+  raw?: Promise<ImageBitmap>;
 }
 
 /**
@@ -233,6 +269,15 @@ export class MediaLibrary {
 
   has(id: Id): boolean {
     return !!this.entry(id);
+  }
+
+  /** A still's pixels as its file has them, colors not multiplied by the alpha (0.4.0): read when an entry's reading of transparency asks for it. */
+  async rawImage(id: Id): Promise<ImageBitmap | null> {
+    const e = this.entry(id);
+    if (!e?.media.image) return null;
+    e.raw ??= createImageBitmap(e.media.file, { premultiplyAlpha: 'none' });
+    const image = await e.raw;
+    return [...this.sources.values()].includes(e) ? image : null;
   }
 
   /** Identity of the media currently attached to `id`; 0 when offline. */
@@ -313,6 +358,7 @@ export class MediaLibrary {
     closeMedia(e.media);
     e.thumbReady?.close();
     e.thumbReady = null;
+    void e.raw?.then((b) => b.close(), () => {});
     e.peaksReady = null;
     return true;
   }

@@ -1167,7 +1167,7 @@ def part_s(p, base):
     saved = json.loads(page.evaluate('() => window.sandbox.app.serialize()'))
     page.evaluate("async (t) => { await window.sandbox.workspace.openText(t, 'v033 secondary.sbx'); }", json.dumps(saved))
     page.wait_for_timeout(500)
-    check('S saved in format 16 and reopened with its settings', saved['version'] == 16 and page.evaluate(SEC_FX, ev) == had, str(saved['version']))
+    check('S saved in this version\'s format and reopened with its settings', saved['version'] == 17 and page.evaluate(SEC_FX, ev) == had, str(saved['version']))
     # 0.2.4's version: its window offers the current one.
     page.evaluate('() => { const w = window.sandbox.workspace; w.eventWindow.isOpen && w.eventWindow.close(); }')
     ids = page.evaluate(SEC_FIXTURE, 'color-corrector-secondary')

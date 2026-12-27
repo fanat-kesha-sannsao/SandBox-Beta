@@ -583,7 +583,7 @@ precision highp float;
 uniform sampler2D u_under;
 uniform sampler2D u_top;
 uniform float u_level;
-uniform int u_mode;         // 0 source alpha, 1 cut, 2 multiply (mask), 3 darken, 4 burn, 5 add, 6 screen, 7 lighten, 8 dodge, 9 overlay, 10 hard light, 11 soft light, 12 difference, 13 subtract, 14 difference squared
+uniform int u_mode;         // 0 source alpha, 1 cut, 2 multiply (mask), 3 darken, 4 burn, 5 add, 6 screen, 7 lighten, 8 dodge, 9 overlay, 10 hard light, 11 soft light, 12 difference, 13 subtract, 14 difference squared, 16 difference of the premultiplied colors
 out vec4 o;
 float scr(float b, float s) { return b + s - b * s; }
 float hard(float b, float s) { return s <= 0.5 ? b * 2.0 * s : scr(b, 2.0 * s - 1.0); }
@@ -614,6 +614,7 @@ void main() {
   if (u_mode == 0) r = vec4(s.rgb + d.rgb * (1.0 - sa), sa + da * (1.0 - sa));
   else if (u_mode == 5) r = vec4(s.rgb + d.rgb, min(1.0, sa + da));
   else if (u_mode == 13) r = vec4(max(vec3(0.0), d.rgb - s.rgb), da);
+  else if (u_mode == 16) r = vec4(abs(d.rgb - s.rgb), sa + da * (1.0 - sa));
   else if (u_mode == 1) r = d * (1.0 - sa);
   else if (u_mode == 2) {
     float k = 1.0 - sa;

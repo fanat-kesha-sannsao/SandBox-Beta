@@ -20,7 +20,7 @@ import type { Plugin } from 'vite';
 import { CHAPTER_ORDER, buildInfo, helpPages, inside, pagePath, productionProblems, readHelp, sandboxSite, staticLink, type BuildInfo } from '../site/plugin.ts';
 import { RECOVERY_QUESTION, RENDER_QUESTION, compareVersions, describeUpdate, reloadForUpdate, type ReloadHost } from '../src/update.ts';
 import { componentsOf } from '../src/core/components.ts';
-import { COMPOSITE_MODES } from '../src/core/compositing.ts';
+import { COMPOSITE_MENU } from '../src/core/compositing.ts';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -332,7 +332,7 @@ test('numbers the guide and the README state are the program\'s own (registries)
   const want: [RegExp, number][] = [
     [/(\d+) Video FX/g, componentsOf('video-fx').length], [/(\d+) Audio FX/g, componentsOf('audio-fx').length],
     [/(\d+) transitions/g, componentsOf('transition').length], [/(\d+) (?:media )?generators/g, componentsOf('generator').length],
-    [/(\d+) (?:custom )?compositors/g, componentsOf('compositor').length], [/(\d+) compositing modes/g, COMPOSITE_MODES.length],
+    [/(\d+) (?:custom )?compositors/g, componentsOf('compositor').length], [/(\d+) compositing modes/g, COMPOSITE_MENU.length],
   ];
   const files = [...CHAPTER_ORDER.map((c) => join(REPO, 'help', `${c}.md`)), join(REPO, 'README.md')];
   let seen = 0;

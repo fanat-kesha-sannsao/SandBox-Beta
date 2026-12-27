@@ -710,6 +710,7 @@ function trackOf(r: Reader, list: VegChunk, index: number): VegTrack | null {
       const level = v.f32(0x68);
       if (Number.isFinite(level)) t.compositeLevel = Math.max(0, Math.min(1, level));
       t.compositeDepth = Math.min(16, v.u32(0xac));
+      if (v.has(0x80, 4)) t.parentMode = v.u32(0x80);
     });
     return t;
   });

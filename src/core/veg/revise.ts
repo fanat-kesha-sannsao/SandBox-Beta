@@ -29,6 +29,7 @@
  * 0.2.8 adds: places in the media pictures start from that lie a fraction of a microsecond before
  * the frame they stand for (from the project itself), and events that play a subclip (from the file).
  * 0.3.4 adds the subclips themselves, with the range each event is held to.
+ * 0.4.0 adds how each event's sound is stretched, from the words 0.3.4 kept, or from the file.
  */
 
 import { VEGAS_AAC_LEAD, isRetimed, newId, sourceBase, sourceRange, sourceTime, withClock, type Asset, type Subclip, type Marker, type Take, type AudioEvent, type Id, type NativeRecord, type Project, type TimelineEvent, type Track, type VideoEvent } from '../model.ts';
@@ -41,11 +42,13 @@ import { EDGE_UNITS, frameAligned, unitsToTicks } from './import.ts';
 import { fromRecord, mapAudioFx, mapVideoFx, type MapNote } from './nativeFx.ts';
 import { readingOf } from './summary.ts';
 import { TRANSITION_INFO } from '../transitions.ts';
+import { inSpace } from '../compositing.ts';
+import { readStretch } from './nativeStretch.ts';
 
 const TRANSITION_NAMES: Record<string, string> = Object.fromEntries(Object.entries(TRANSITION_INFO).map(([k, v]) => [k, v.name]));
 
-export type RevisionPart = 'effects' | 'levels' | 'framing' | 'edges' | 'places' | 'sound' | 'subclips' | 'timing' | 'velocity' | 'resample' | 'curves'
-  | 'placement' | 'pancrop' | 'trackfx' | 'audiotrackfx' | 'transitions' | 'regions' | 'takes' | 'generators';
+export type RevisionPart = 'effects' | 'levels' | 'framing' | 'edges' | 'places' | 'sound' | 'stretch' | 'subclips' | 'timing' | 'velocity' | 'resample' | 'curves'
+  | 'placement' | 'pancrop' | 'trackfx' | 'space' | 'modes' | 'audiotrackfx' | 'transitions' | 'regions' | 'takes' | 'generators';
 export const REVISION_PARTS: readonly { id: RevisionPart; label: string; help: string; file?: boolean }[] = [
   { id: 'effects', label: 'Corrected effects', help: 'TV Simulator, Newsprint, Film Effects, Pitch Shift and the other effects whose processing was corrected, with the settings the native project gives them' },
   { id: 'levels', label: 'Video levels', help: 'Effects work on video whose black is 16 and white 235, as in VEGAS\'s legacy 8-bit projects; pictures without effects look the same. A setting in Project Properties', file: true },
@@ -54,13 +57,16 @@ export const REVISION_PARTS: readonly { id: RevisionPart; label: string; help: s
   { id: 'edges', label: 'Pictures a few microseconds off their frame', help: 'Events placed one after another add up the rounding of their lengths; VEGAS shows them on the frame they stand for, earlier versions one frame later' },
   { id: 'places', label: 'Places in the media a fraction of a microsecond off their frame', help: 'Where a picture starts reading its media, stored a little before a frame after splits and slips: VEGAS reads the frame from that boundary on, earlier versions the frame before it (seen with media of the project\'s own frame rate, such as a render of the project put back in)' },
   { id: 'sound', label: 'Loops and the start of AAC sound', help: 'Looping media repeats by its picture\'s length (its sound by whole samples, as VEGAS repeats it), and AAC sound starts as far into its file as VEGAS starts it' },
+  { id: 'stretch', label: 'Stretch methods', help: 'Audio events get the method that stands for the one VEGAS used, which is heard where their sound is faster, slower or transposed: Classic as Pieces, None as None, élastique by its mode. Earlier versions played them all with Smooth. Events whose method was chosen here stay' },
   { id: 'subclips', label: 'Subclips', help: 'The project\'s subclips in Project Media, and events that play one held to its range, as long as it was in VEGAS: they never run on into the rest of the file, and repeat the subclip where VEGAS repeated it. Past the end of a shorter replacement they show and play nothing', file: true },
   { id: 'timing', label: 'Source positions of events with a playback rate', help: 'The place in the media where VEGAS starts them', file: true },
   { id: 'velocity', label: 'Velocity envelopes', help: 'Events whose speed follows an envelope', file: true },
   { id: 'resample', label: 'Smart resample', help: 'Frames mixed as VEGAS mixes them, with each event\'s own switch; events that did not come from the file stay as they are', file: true },
   { id: 'curves', label: 'Color Curves', help: 'Steep handles, which earlier versions shortened; with the .veg file also their keyframes, which they could not read' },
-  { id: 'pancrop', label: 'Pan/Crop centers, smoothness and fill', help: 'Rotation centers, smooth paths and Stretch to fill frame off, which earlier versions read as the box\'s middle, straight lines and on', file: true },
+  { id: 'pancrop', label: 'Pan/Crop centers, smoothness and fill', help: 'Rotation centers, smooth paths and Stretch to fill frame off, which earlier versions read as the box\'s middle, straight lines and on, and flips with it off, which they did not draw', file: true },
   { id: 'trackfx', label: 'Track FX after the Composite point', help: 'Effects on the picture a track and everything below it make, which earlier versions did not read', file: true },
+  { id: 'modes', label: 'Difference', help: 'Tracks an earlier version composited as Difference use the Difference of 0.4.0, where opacity and fades darken the picture before it is taken away, as VEGAS\'s render shows. Tracks given another mode since stay' },
+  { id: 'space', label: '3D Source Alpha', help: 'Tracks and compositing groups in 3D Source Alpha, with their place, turns and keyframes in space, which earlier versions drew flat. Tracks given another compositing mode or a 3D motion since stay as they are', file: true },
   { id: 'audiotrackfx', label: 'Audio Track FX of older VEGAS projects', help: 'The Noise Gate, EQ, Compressor and other effects on audio tracks of VEGAS 5 projects, which earlier versions did not find. Effects added since stay, after them', file: true },
   { id: 'transitions', label: 'Transitions', help: 'The transitions SandBox now draws, with their settings and progress envelopes, where earlier versions played a dissolve', file: true },
   { id: 'regions', label: 'Regions', help: 'Lengths of regions, which earlier versions made markers at their start', file: true },
@@ -308,6 +314,18 @@ export function reviseNative(p: Project, opts: RevisionOptions): RevisionResult 
       }
       if (out !== was) did('subclips', 'Events');
     }
+    // 0.4.0: the stretch method the native record names, once, where none was chosen here since the import.
+    if (out.type === 'audio' && out.native?.id && on('stretch')) {
+      const sound = out.native.sound ?? (q?.type === 'audio' ? q.native?.sound : undefined);
+      if (sound && !out.native.sound?.read) {
+        const want = readStretch(sound).settings;
+        if (out.stretch) { if (kept(out.stretch) !== kept(want)) left('stretch'); }
+        else if (want) {
+          did('stretch', readStretch(sound).name);
+          out = { ...out, stretch: want, native: { ...out.native, sound: { ...sound, read: true } } };
+        }
+      }
+    }
     if (out.type === 'video' && on('framing')) {
       const pc = out.panCrop;
       if (pc.ref && !pc.fit && out.native?.id) {
@@ -405,6 +423,14 @@ export function reviseNative(p: Project, opts: RevisionOptions): RevisionResult 
             did('pancrop', 'Events');
             out = { ...out, panCrop: { ...out.panCrop, ...(want.fill === false ? { fill: false as const } : {}), keys: own.map((k, i) => ({ ...k, ...(want.keys[i].px !== undefined ? { px: want.keys[i].px, py: want.keys[i].py } : {}), ...(want.keys[i].smoothness ? { smoothness: want.keys[i].smoothness } : {}) })) } };
           } else left('pancrop');
+        } else if (want.fill === false && out.panCrop.fill === false && want.keys.some((k) => k.flipH || k.flipV) && !out.panCrop.keys.some((k) => k.flipH || k.flipV)) {
+          // Flips with Stretch to fill frame off, which were not drawn until 0.4.0 and are read as not set in older projects.
+          const own = out.panCrop.keys;
+          const bare = (k: VideoEvent['panCrop']['keys'][number]) => fields({ ...k, flipH: false, flipV: false });
+          if (own.length === want.keys.length && own.every((k, i) => same(bare(k), bare(want.keys[i])))) {
+            did('pancrop', 'Events');
+            out = { ...out, panCrop: { ...out.panCrop, keys: own.map((k, i) => ({ ...k, flipH: want.keys[i].flipH, flipV: want.keys[i].flipV })) } };
+          } else left('pancrop');
         }
       }
       // Transitions: where an earlier version played a dissolve over the same fade.
@@ -469,6 +495,35 @@ export function reviseNative(p: Project, opts: RevisionOptions): RevisionResult 
       did('trackfx', t.name || 'Tracks', q.postEffects.length);
       const records = q.native?.records?.filter((r) => r.afterComposite) ?? [];
       return { ...t, postEffects: q.postEffects, ...(records.length ? { native: { ...t.native, records: [...(t.native?.records ?? []), ...records] } } : {}) };
+    });
+  }
+
+  // Difference (0.4.0) on the tracks whose compositor class was read as it.
+  if (on('modes')) tracks = mapList(tracks, (t) => {
+    const at = t.native?.records?.findIndex((r) => r.kind === 'compositor' && r.mapped === 'difference') ?? -1;
+    if (t.type !== 'video' || at < 0) return t;
+    if (t.compositeMode !== 'difference') { left('modes'); return t; }
+    did('modes', t.name || 'Tracks');
+    return { ...t, compositeMode: 'difference-2', native: { ...t.native, records: t.native!.records!.map((r, i) => (i === at ? { ...r, mapped: 'difference-2' } : r)) } };
+  });
+
+  // 3D Source Alpha (0.4.0): earlier versions read such a track, and such a group, as Source Alpha.
+  if (on('space') && opts.original) {
+    const owner = new Map<string, Track>();
+    for (const t of opts.original.tracks) for (const e of t.events) if (e.native?.id && natives.get(e.native.id)) owner.set(e.native.id, t);
+    tracks = mapList(tracks, (t) => {
+      if (t.type !== 'video') return t;
+      const found = new Set(t.events.flatMap((e) => (e.native?.id && owner.has(e.native.id) ? [owner.get(e.native.id)!] : [])));
+      const [q] = [...found];
+      if (found.size !== 1 || q.type !== 'video') return t;
+      let out = t;
+      for (const [mode, space] of [['compositeMode', 'motion3d'], ['parentMode', 'parentMotion3d']] as const) {
+        if (!inSpace(q[mode]) || inSpace(t[mode])) continue;
+        if (t[mode] || t[space] || (mode === 'compositeMode' && t.compositor)) { left('space'); continue; }
+        did('space', t.name || 'Tracks');
+        out = { ...out, [mode]: q[mode], ...(q[space] ? { [space]: q[space] } : {}) };
+      }
+      return out;
     });
   }
 

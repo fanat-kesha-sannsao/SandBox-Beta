@@ -29,7 +29,8 @@ import { componentById, PITCH_SHIFT_ID } from '../core/components.ts';
 import { eventFades, eventsInRange, videoFades } from '../core/timeline.ts';
 import { TRANSITION_INFO, TRANSITION_KINDS, createTransition, isTransitionKind } from '../core/transitions.ts';
 import { TICKS_PER_SECOND, nominalFrameTicks, parseTimecode, snapToFrame, type Ticks } from '../core/time.ts';
-import { COMPOSITE_HELP, COMPOSITE_LABELS, COMPOSITE_MENU, canMakeChild, canMakeParent, compositingFamily, isCompositingParent, parentMode, trackDepth, trackMode, type CompositeMode } from '../core/compositing.ts';
+import { isNeutralSpace } from '../core/space.ts';
+import { COMPOSITE_HELP, COMPOSITE_LABELS, canMakeChild, canMakeParent, compositeChoices, compositingFamily, inSpace, isCompositingParent, parentMode, trackDepth, trackMode, type CompositeMode } from '../core/compositing.ts';
 import { dbField, fmt, h, icon, iconButton, numberControl, parseNumber, type NumberControl } from './dom.ts';
 import { TrackMeters } from './trackMeters.ts';
 import { PAN_MODES, PAN_MODE_LABELS } from '../core/audioEffects.ts';
@@ -2111,7 +2112,7 @@ export class TimelineView {
     }
     // Headers rebuild only when what they show changes, and never during an edit: that
     // would replace the slider, field or header being dragged. The end of the edit renders again.
-    const sig = this.app.project.tracks.map((t) => `${t.id}|${t.type}|${t.name}|${t.mute}|${t.solo}|${t.volume}|${t.compositeMode}|${t.parentMode}|${trackDepth(t)}|${[...(t.videoEffects ?? t.audioEffects ?? []), ...(t.postEffects ?? [])].map((f) => `${f.kind}${f.bypass ? '-' : ''}`).join()}|${t.pan ?? 0}|${t.panType ?? ''}|${t.invertPhase ? 1 : 0}|${t.color ?? ''}|${t.groupId ?? ''}|${(t.envelopes ?? []).map((e) => e.kind + (e.hidden ? '-' : '')).join()}|${isNeutralMotion(t.motion) ? 0 : 1}|${isNeutralMotion(t.parentMotion) ? 0 : 1}`).join('/') + `|${this.app.prefs.audioTrackMeters ? 'm' : ''}|${touchDensity() ? 't' : ''}|${this.app.activeTrack}|${(this.app.project.trackGroups ?? []).map((g) => `${g.id}:${g.name}:${g.collapsed ? 1 : 0}`).join()}`;
+    const sig = this.app.project.tracks.map((t) => `${t.id}|${t.type}|${t.name}|${t.mute}|${t.solo}|${t.volume}|${t.compositeMode}|${t.parentMode}|${trackDepth(t)}|${[...(t.videoEffects ?? t.audioEffects ?? []), ...(t.postEffects ?? [])].map((f) => `${f.kind}${f.bypass ? '-' : ''}`).join()}|${t.pan ?? 0}|${t.panType ?? ''}|${t.invertPhase ? 1 : 0}|${t.color ?? ''}|${t.groupId ?? ''}|${(t.envelopes ?? []).map((e) => e.kind + (e.hidden ? '-' : '')).join()}|${isNeutralMotion(t.motion) ? 0 : 1}|${isNeutralMotion(t.parentMotion) ? 0 : 1}|${isNeutralSpace(t.motion3d) ? 0 : 1}|${isNeutralSpace(t.parentMotion3d) ? 0 : 1}`).join('/') + `|${this.app.prefs.audioTrackMeters ? 'm' : ''}|${touchDensity() ? 't' : ''}|${this.app.activeTrack}|${(this.app.project.trackGroups ?? []).map((g) => `${g.id}:${g.name}:${g.collapsed ? 1 : 0}`).join()}`;
     if (sig !== this.headerSig && !this.app.history.inTransaction && !this.trackDrag) {
       this.headerSig = sig;
       this.renderHeaders();
@@ -2218,7 +2219,7 @@ export class TimelineView {
     const current = parent ? parentMode(track) : trackMode(track);
     const owner = {};
     const r = anchor.getBoundingClientRect();
-    const items: (MenuItem | null)[] = COMPOSITE_MENU.map((m: CompositeMode) => ({
+    const items: (MenuItem | null)[] = compositeChoices(current).map((m: CompositeMode) => ({
       label: COMPOSITE_LABELS[m],
       title: COMPOSITE_HELP[m],
       checked: !custom && m === current,
@@ -2362,8 +2363,9 @@ export class TimelineView {
           b.addEventListener('click', () => this.compositeMenu(b, track.id, which === 'parent'));
           return b;
         };
-        const moving = !isNeutralMotion(track.motion);
-        const parentMoving = !isNeutralMotion(track.parentMotion);
+        // What moves the picture in the mode it has: the box in space in 3D Source Alpha, the 2D motion in the others.
+        const moving = inSpace(track.compositeMode) ? !isNeutralSpace(track.motion3d) : !isNeutralMotion(track.motion);
+        const parentMoving = inSpace(track.parentMode) ? !isNeutralSpace(track.parentMotion3d) : !isNeutralMotion(track.parentMotion);
         rows.push(h('div', { class: 'track-tools' },
           modeBtn('track'),
           ...(parent ? [modeBtn('parent')] : []),

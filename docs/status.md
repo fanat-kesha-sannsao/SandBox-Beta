@@ -1,7 +1,131 @@
 # Status and continuation
 
-Updated: 2026-12-23, at the end of the 0.3.4 session (editing expansion, audio compatibility, themes, stability). The
-0.3.3 status and earlier ones follow below it, unchanged.
+Updated: 2026-12-24, at the end of the 0.4.0 session (3D compositing, plug-in compatibility, stretch methods, alpha
+movies). The 0.3.4 status and earlier ones follow below it, unchanged.
+
+## Where things stand (0.4.0)
+
+- **Version:** 0.4.0. **A local candidate on branch `v0.4.0-candidate`: not accepted by the owner, not pushed, not
+  published.** Production stays as it is until the owner approves the exact commit through Release Control.
+- **Base:** `966fa74` (0.3.4, what `main` and `release` are at). Project format 17. **No dependency added or changed.**
+- **A second branch, `v0.4.0-wmv-prototype`,** decodes Windows Media with FFmpeg compiled to WebAssembly. It is one
+  commit on top, kept apart because it is a new dependency: the owner decides (`docs/wmv-prototype.md` there).
+- **Not confirmed on any real device,** and nothing of 3D or of the third-party settings compared with VEGAS yet:
+  the fixtures for that are below.
+
+## What 0.4.0 changes
+
+- **3D Source Alpha** on tracks and parents: place, size, orientation, rotation, pivot, depth, keyframes; tracks cut
+  through one another; four views; import from `.veg` (`core/space.ts`, `ui/spaceWorkspace.ts`).
+- **Plug-ins:** Plugin Manager (`core/plugins/`, `ui/pluginManager.ts`); eleven NewBlue DirectX effects read and carried;
+  nine Video FX and three Audio FX that do what those and the usual VSTs do; an effect put in a kept plug-in's place.
+- **Stretch methods** of imported audio events (`veg/nativeStretch.ts`).
+- **ProRes, QuickTime Animation and PNG movies** with their transparency, decoded by SandBox; how transparency is read
+  is a setting of the media entry (`media/mov/`, issue #10). Windows Media is named, not decoded.
+- **Pan/Crop flips** with Stretch to fill frame off (GreenKnown's report).
+- **Closer to VEGAS's render:** upright handles of Color Curves, Difference with opacity.
+
+## Compared with VEGAS (TEOX)
+
+THE EPICNESS OF FLIPPY rendered by SandBox against the owner's VEGAS render, 1,022 frames at 640 × 360
+(`compare_reference.py`; PSNR in dB, higher is closer):
+
+| Round | Mean | Median | Lowest tenth | Frames under 15 | Over 30 | SSIM |
+|---|---|---|---|---|---|---|
+| 0.3.4 | 30.6 | 31.8 | 15.4 | 78 | 626 | .9524 |
+| 01: curves, Difference | 30.79 | 31.84 | 15.4 | 76 | 630 | |
+| 02: NewBlue | 31.59 | 32.03 | 16.7 | 44 | 652 | .9547 |
+| 02, chains ended at the two missing plug-ins | 31.67 | | 17.0 | 31 | 653 | |
+
+Measured again on the final sources: the figures of round 02. 182 frames are closer to VEGAS than with 0.3.4 (by more
+than half a decibel), 42 farther, 798 as they were. The sound of all five projects is 0.3.4's, sample for sample.
+
+- **Closer now** (means of the stretch): the two Earthquake events, 29.96–30.80 s (19.9 → 34.0 dB) and 31.80–32.77 s
+  (21.4 → 28.8); film effects at 9.91–10.31 s (15.0 → 20.1), 14.35–15.22 s (21.1 → 25.7) and 20.35–20.99 s (18.6 → 23.6).
+- **Still far:** three stretches of about 37 frames: 8.71–9.94 s (15.3 → 16.9), 16.38–17.65 s (14.9 → 16.9) and
+  23.76–24.99 s (16.4 → 15.9). Each shows NewBlue's film effects, whose gate shakes at random; VEGAS shakes it otherwise
+  in every render, so frames cannot agree. Of the 42 farther frames 33 are in such stretches and 7 under two Zoom Blur
+  events (25.93–26.26 s, one decibel; 27.16 s, 19 → 12).
+- **Single frames:** most of the worst (2.60, 25.36, 27.29 s) are events whose chain VEGAS ends at a plug-in it lacks.
+  Project Properties can do the same (last row).
+
+The other projects, 0.3.4 → 0.4.0, same settings: X Goes Crazy 40.02 → 40.02, New MAD VEG 3 Remake 34.19 → 34.19,
+CoolVEGReplace 31.19 → 31.32 (frames under 15: 104 → 90), scan 38.43 → 38.43.
+TEOX² (VEGAS's own TEOX as the clip) 33.92 → 34.65 (frames under 15: 93 → 69).
+
+## Verified here (0.4.0)
+
+Linux VM, two cores, software graphics, Node 22.24.0, Chrome for Testing 159; WebKit 26.6 and Firefox 155 as Playwright
+builds them. No phone, tablet or graphics card.
+
+| Check | Result |
+|---|---|
+| `npm run check`, `npm run build`, `audit-dist` | clean; 46 files, 11.3 MiB |
+| `npm test` | 705 tests: 703 pass, 2 skipped (a project saved by 0.2.5 and the owner's VEGAS 5 project, not here) |
+| `check_v040`, `check_mov`, `check_effects`, `check_animation` | 74/74; 82/82 (24 of them in WebKit and Firefox); pass; 781 settings, none unseen |
+| 0.1.1's projects (`check_format1`), 0.1.2's (`check_legacy`) | pictures and sound identical, but one: see below |
+| 0.3.4 against this build (`check_v014`, `check_v015`) | 67/67; 17 of 18 (the 18th wants the old build to be 0.1.4) |
+| `check_pancrop`, `lifecycle`, `owner_project`, `integrity`, `export` | 47, 16, 15, 19, 12: all pass |
+| `check_features`, `timeline`, `rotation`, `sync_scale` | as before |
+| `check_v012` `v013` `v020` `v021` `v022` `v023` | 68, 46, 67, 48, 87, 44: all pass |
+| `check_v024` `v025` `v026` `v027` `v028` | 78 of 79 (below), 71, 53, 58, 105 |
+| `check_v030` `v031` `v032` `v033` `v034` | 94, 63, 249, 149, 117 |
+| `monkey.py` | no failure |
+
+- **Expectations brought up to date** (nothing loosened): the numbers of effects (83, 52), format 17, "SandBox 0.4" in
+  the diagnostics, and Glow chosen by its whole name, since Dream Glow now comes first.
+- **`check_v024` H** wants TEOX to play more than 3 pictures in 2.5 s; here it plays 2, and so does 0.3.4 (twice each).
+- **Once in three runs** `check_v032`'s WebKit slider was read before its typed field had followed; the two reruns pass.
+- **`check_legacy` with other media put in** differs from 0.1.2's preview in 228 of 304 frames;
+  0.3.4 differs from it in the same way: against 0.3.4 all 304 are identical, in the preview and the sound.
+- **0.3.4 projects from `.veg` files** opened in both versions: 40 frames of each of five projects, all
+  identical.
+- **Speed** (`measure_v022.py`, both builds, software graphics): no loss found. Medians of alternating runs
+  (three of 0.3.4, two of 0.4.0): drawing a frame of TEOX 32 → 35 ms, of scan 183 → 167; mixing 10 s 674 → 659 and 2170 → 1955 ms; rendering
+  3 s 72.5 → 77.6 and 97 → 98 s; loaded heap 14.9 → 15.4 and 23.5 → 23.9 MB. Runs of one version differ by up to a fifth.
+  A first single run had scan slower; the two after it did not.
+- **Size:** the editor's script grew from 732 to 771 kB compressed. The Plugin Manager (49 kB), the movie decoders
+  (6 kB and an 11 kB module) load when first used.
+
+An independent reviewer, given the change and not the reasoning, found 15 faults; all are corrected, most with a test:
+values from a 3D drag the project reader refuses; a parent's own 3D place ignored in a flat group; effects past
+Composite; flips older projects had set and never seen; picks on 3D tracks; damaged ProRes frames passing silently into
+renders; names every object has; a slow reading of a hostile moduleinfo.json; and texts. Running the new checks in
+Firefox found one more, now corrected: the transparency of ProRes, Animation and PNG movies was ignored there.
+
+## Asked for and not done (0.4.0)
+
+- **WMV, WMA:** a working prototype waits for a decision. WMV 9 and VC-1, the usual kinds, are in it and untested: no
+  file of them is here and ffmpeg makes none.
+- **HEVC with alpha:** the picture imports where HEVC does, opaque, and a message says so. Its alpha is a second
+  picture inside the stream; no browser here decodes HEVC to try it with.
+- **What OFX and VST plug-ins store** is not read: no project here holds one. SandBox's effect in such a place starts at
+  its own settings. `SandBoxFixtures.cs` makes the projects that would show it.
+- **Ripple, Shear Energy, Warp** are alike in kind only. **NewBlue Wiggle** and the two unidentified classes are kept, not drawn.
+- **What moves by chance** in NewBlue's effects (scratches, jolts) cannot match frame by frame: VEGAS's own two
+  renders of the project differ from each other there.
+- **A `.vst3` folder** cannot be picked as one: the file inside it, or its moduleinfo.json, can.
+
+## For the owner: what is needed to conclude 0.4.0
+
+1. Try it: `npm ci`, `npm run dev`, then `http://localhost:5173/editor/`. The checklist is in the handoff.
+2. In VEGAS Pro 18, run `tools/vegas/SandBoxFixtures.cs` (its README says how) and send the four `.veg` files, logs and renders.
+3. One short WMV rendered by VEGAS, and a decision on the FFmpeg prototype.
+4. A new SandBox render of TEOX with this candidate, at the same settings as the VEGAS reference, for round 03.
+5. On the M1 iPad: the 3D window by fingers, a ProRes 4444 or PNG movie, a render.
+
+## Decisions taken without the owner's guidance (reversible)
+
+- Effects VEGAS's render shows nothing of (Dream Glow, Motion Blur, Spin Blur, Shear Energy) are imported **switched off**.
+- 0.3.4's Difference stays in projects that have it; Re-evaluate offers the corrected one.
+- "Verified compatible" is given only to VEGAS's own effects that were compared with its renders; nothing of another
+  maker is called so.
+- A flip set while Stretch to fill frame was off, which 0.3.4 did not draw, opens unticked in its projects; Re-evaluate
+  with the `.veg` brings it back.
+- An effect put in a plug-in's place is always the person's choice; imports never do it.
+- Projects of VEGAS 8 and earlier keep playing stretched events with Smooth: their method numbers mean something else.
+- The time of a WebM's frames is left as it was: they are whole milliseconds, so at 30 frames a second every third
+  frame starts just after its place in the project and the one before it is shown. Correcting it would change saved projects.
 
 ## Where things stand (0.3.4)
 

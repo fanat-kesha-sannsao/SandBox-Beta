@@ -375,7 +375,7 @@ def part_e(ctx, base):
     h1 = page.evaluate("() => document.querySelector('h1').textContent")
     check('E the homepage states what SandBox is', 'video editor' in h1.lower(), h1)
     counts = page.evaluate("() => document.querySelector('.features').textContent")
-    check('E feature counts come from the registries', '74 Video FX' in counts and '49 Audio FX' in counts, counts[:200])
+    check('E feature counts come from the registries', '83 Video FX' in counts and '52 Audio FX' in counts, counts[:200])
     page.goto(f'{base}/help/')
     check('E /help/ is served', page.evaluate("() => document.querySelector('h1')?.textContent") == 'SandBox Help')
     for path, want in [('/robots.txt', 'User-agent'), ('/version.json', f'"version": "{harness.APP_VERSION}"')]:

@@ -61,6 +61,10 @@ function shiftTrack(track: Track, shifts: readonly Shift[], exclude: ReadonlySet
     const glow = halo(m.glow);
     if (keys || shadow !== m.shadow || glow !== m.glow) out = { ...out, [which]: { ...m, ...(keys ? { keys } : {}), ...(m.shadow ? { shadow } : {}), ...(m.glow ? { glow } : {}) } };
   }
+  for (const which of ['motion3d', 'parentMotion3d'] as const) {
+    const keys = track[which] && rippleKeys(track[which].keys, shifts);
+    if (keys) out = { ...out, [which]: { ...track[which], keys } };
+  }
   return out;
 }
 

@@ -16,6 +16,10 @@ Being able to *pick* a file is not the same as being able to *decode* it, though
 
 When the browser cannot decode a file's picture or sound, SandBox says which codec it is (for HEVC, also its profile, such as Main or Main 10) and what it could still use. A file whose sound decodes but whose picture does not comes in as **sound only**, and the message says so; nothing pretends the whole file came in. Replace Media and locating a VEGAS project's media check the file first: a file without a picture this browser can decode is refused for video events, and your project and its media stay as they were.
 
+Some kinds SandBox decodes **by itself**, because no browser does, in every browser that runs the editor: **ProRes** (all of them, from Proxy to 4444 XQ), **QuickTime Animation** and **PNG** movies in a `.mov`. ProRes at full HD is heavy work for a browser, so expect playback to skip frames where an H.264 clip would not; the render has every frame.
+
+**Windows Media** files (`.wmv`, `.wma`) are recognized, but neither browsers nor SandBox can decode them yet. SandBox tells you which kind it is; convert it to an MP4 as below.
+
 HEVC (H.265) is the usual case. Whether a browser decodes it depends on the browser, the computer's graphics hardware and the profile: Safari on Apple devices usually does, Chrome and Edge do on many computers with hardware support, and Firefox did not when 0.3.2 was tested. If a clip will not decode, convert it on your own computer (for example with HandBrake or ffmpeg) to **H.264 video with AAC sound in an MP4 file** and import or replace with that. Converting re-encodes the picture, so keep the original and use a high quality setting; for a VEGAS project, keep the converted file the same length and frame rate as the original so events still line up.
 
 ## Project Media: entries, groups and views
@@ -39,6 +43,19 @@ A group has the same commands for all its entries at once (**Replace All N Entri
 ## Media Properties and "Sound starts at sample"
 
 Media Properties shows what the file contains (picture size, sample rate, length), how many events use the entry, its Media FX and looping. For files with sound there is one setting worth knowing about: **Sound starts at sample**. AAC audio encoders put a little silence at the start of every file, and players are supposed to skip it. Many files say how long it is, but some do not, and VEGAS then skips 2112 samples by its own rule. SandBox follows the same rule for media you locate for an imported VEGAS project, so the sound lines up with the picture the way it did in VEGAS. You rarely need to change it, but it is the fix for one specific case explained in [VEGAS projects](vegas-projects.md#rendering-a-project-into-itself-teox-and-powers).
+
+## Transparent video
+
+A movie can carry its own transparency, which is how most stock overlays, animated logos and green-screen-free cut-outs are made. SandBox reads it from **ProRes 4444**, **QuickTime Animation** and **PNG** movies (`.mov`) and from **WebM** with VP9, and from PNG and WebP pictures. Put it on a track above something and you see through it; masks, effects, compositing modes, Track Motion and 3D all respect it.
+
+There are two ways to store a see-through edge, and a file does not always say which one it uses. If a cut-out has **dark edges**, or **light** ones, the wrong one was assumed. Open the entry's **Media Properties** and change **Transparency**:
+
+- **Automatic** follows what the file says, and takes it as straight when it says nothing.
+- **Straight:** the color as it is, with the transparency beside it.
+- **Premultiplied:** the color was already darkened by the transparency. This is the one for dark edges.
+- **Ignore:** the picture is solid.
+
+It belongs to the entry, so every event that uses it follows, and Undo works as always. An HEVC movie with transparency (from an iPhone or Final Cut) comes in solid, with a message that says so. MP4 renders have no transparency themselves.
 
 ## Replace Media
 
